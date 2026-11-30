@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # main only: work branches are pushed alongside it, and tags point at commits main already ran.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
