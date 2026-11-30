@@ -17,6 +17,10 @@ clients.
 - **WHEN** the user presses Queued for iPhone
 - **THEN** the title leaves the queue and the button offers Download to iPhone again
 
+#### Scenario: Already on the iPhone
+- **WHEN** the user opens the quick look of a film the phone was downloading or holding at its last sync
+- **THEN** it shows On iPhone, disabled, instead of Download to iPhone
+
 #### Scenario: No iPhone
 - **WHEN** a user who has never signed in to Tinyfin on an iPhone opens a quick look on the Mac
 - **THEN** there is no Download to iPhone

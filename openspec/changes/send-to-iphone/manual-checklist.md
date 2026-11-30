@@ -9,4 +9,6 @@ person and real devices:
       Wi-Fi, and the film is in Downloads.
 - [ ] Leave the iPhone closed overnight with a film queued: whether a background refresh took it by
       morning (iOS decides; at most every 6 hours).
+- [ ] After the phone has synced, a film it holds shows On iPhone (disabled) in the Mac's quick look,
+      and a newly downloaded film's poster appears in Downloads while it is still downloading.
 - [ ] A Mac signed in to a user with no iPhone: no Download to iPhone in any quick look.

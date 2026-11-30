@@ -1,5 +1,6 @@
 import PlayerCore
 import JellyfinKit
+import Observation
 import XCTest
 @testable import TinyJellyfin
 
@@ -459,8 +460,11 @@ final class DownloadsTests: XCTestCase {
         await downloads.download(item)
         XCTAssertFalse(FileManager.default.fileExists(atPath: poster.path), "the server didn't send it")
         try Data("JPEG".utf8).write(to: root.appendingPathComponent("poster-small.jpg"))
+        nonisolated(unsafe) var redrawn = false
+        withObservationTracking { _ = downloads.postersArrived } onChange: { redrawn = true }
         await downloads.sync()
         XCTAssertEqual(try? Data(contentsOf: poster), Data("JPEG".utf8))
+        XCTAssertTrue(redrawn, "the row redraws: its record didn't change, the file did")
     }
 
     /// Avatar's English track: the server was still pulling it out of the remux when the download
@@ -515,7 +519,25 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(downloads.record("sent")?.kind, .user)
         XCTAssertEqual(downloads.records.filter { $0.id == "had" }.count, 1, "one copy")
         XCTAssertNil(downloads.record("gone"))
-        XCTAssertEqual(server.prefs?.keys.sorted(), ["phone"], "taken; the phone marked; nothing of Jellyfin's")
+        XCTAssertEqual(server.prefs?.keys.sorted(), ["have.had", "have.sent", "phone"],
+                       "taken; what the phone holds; the phone marked; nothing of Jellyfin's")
+    }
+
+    /// The Mac shows On iPhone from what the last sync wrote, so a delete reaches it at the next one.
+    func testWhatThePhoneHoldsIsWrittenOnlyWhenItChanges() async {
+        let had = film("had", bitrate: 5_000_000)
+        server.items = ["had": had]
+        server.streams = ["had": stream(had, copy: false)]
+        server.prefs = ["phone": "2026-11-29T08:00:00Z"]
+        let downloads = makeDownloads()
+        await downloads.download(had)
+        await downloads.sync()
+        await downloads.sync()
+        XCTAssertEqual(server.prefWrites, 1)
+        XCTAssertTrue(SendToPhone.isOnPhone("had", in: server.prefs ?? [:]))
+        downloads.delete("had")
+        await downloads.sync()
+        XCTAssertEqual(server.prefs, ["phone": "2026-11-29T08:00:00Z"])
     }
 
     func testTheQueueWaitsWhileTheServerIsOutOfReach() async {
@@ -535,7 +557,7 @@ final class DownloadsTests: XCTestCase {
         server.prefs = ["item.b": "2026-11-30T10:00:00Z", "item.a": "2026-11-30T10:01:00Z", "phone": "2026-11-29T08:00:00Z"]
         await downloads.sync()
         XCTAssertNotNil(downloads.record("a"))
-        XCTAssertEqual(server.prefs, ["phone": "2026-11-29T08:00:00Z"])
+        XCTAssertEqual(server.prefs, ["phone": "2026-11-29T08:00:00Z", "have.a": "1"])
     }
 
     func testThePhoneMarksItselfOnTheFirstSync() async {
@@ -723,8 +745,14 @@ final class SendToPhoneTests: XCTestCase {
     }
 
     func testThePhoneRemovesWhatItTookAndMarksItselfOnce() {
-        let taken = SendToPhone.taking(["a"], from: read, now: Date(timeIntervalSince1970: 0))
-        XCTAssertEqual(taken, ["item.b": "2026-11-30T11:00:00Z", "phone": "1970-01-01T00:00:00Z"])
-        XCTAssertEqual(SendToPhone.taking(["b"], from: taken)["phone"], "1970-01-01T00:00:00Z", "kept, not moved")
+        let taken = SendToPhone.taking(["a"], holding: ["a", "x"], from: read, now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(taken, ["item.b": "2026-11-30T11:00:00Z", "have.a": "1", "have.x": "1", "phone": "1970-01-01T00:00:00Z"])
+        XCTAssertEqual(SendToPhone.held(taken), ["a", "x"])
+        XCTAssertTrue(SendToPhone.isOnPhone("x", in: taken), "the Mac reads On iPhone")
+        let again = SendToPhone.taking(["b"], holding: ["a", "b"], from: taken)
+        XCTAssertEqual(again["phone"], "1970-01-01T00:00:00Z", "kept, not moved")
+        XCTAssertEqual(SendToPhone.held(again), ["a", "b"], "x was deleted on the phone")
+        XCTAssertEqual(SendToPhone.setting("c", queued: true, in: again).keys.filter { $0.hasPrefix("have.") }.count, 2,
+                       "the Mac keeps the phone's keys")
     }
 }

@@ -16,7 +16,8 @@ app opens, comes back, the network returns, after playback stops and in a backgr
 **Goals:** a queue the Mac adds to and the phone empties, with one request each way and no new
 state on either device.
 
-**Non-Goals:** waking the phone when something is queued; telling the Mac what the phone holds.
+**Non-Goals:** waking the phone when something is queued; telling the Mac at once when the phone
+deletes a download (it learns at the phone's next sync).
 
 ## Decisions
 
@@ -29,6 +30,8 @@ string dictionary that web clients use for their own settings (`GET/POST
 or with Tinyfin's own views. Keys:
 
 - `item.<itemId>`: queued, value the ISO date it was queued (oldest first when the phone takes them).
+- `have.<itemId>`: the phone holds it (any download record, as of its last sync); value `1`. The
+  Mac shows On iPhone, disabled, instead of the action.
 - `phone`: an iPhone of this user has synced; value the date of its first sync. The Mac shows the
   action only when it is present.
 
@@ -51,7 +54,7 @@ the Jellyfin user, and the Mac app ships outside the App Store).
 ### Read, change own keys, write
 
 Because a POST replaces the set, each side GETs the record, changes only the keys it means to
-(the Mac one `item.` key, the phone the `item.` keys it took plus `phone`), and POSTs it straight
+(the Mac one `item.` key, the phone the `item.` keys it took, its `have.` keys and `phone`), and POSTs it straight
 back. The body carries only `Id`, `Client` and the new `CustomPrefs`: Jellyfin rewrites the
 record's other fields from the body (defaults when absent), and they are this record's own and
 unused.
@@ -61,8 +64,10 @@ unused.
 Right after the progress flush and before Smart Downloads and Downloads for you, so a sent title
 counts as the user's in the Downloads for you budget. For each key, oldest first: fetch the item
 (`/Items/{id}`); a 404 drops it, any other failure stops taking (stays queued, next sync); an item
-already in `records` is dropped; otherwise `download(item, kind: .user)`. Then one write removes
-the keys taken and adds `phone` if missing. A queue that can't be read is skipped silently: the
+already in `records` is dropped; otherwise `download(item, kind: .user)`. At the end of the sync
+(after Downloads for you, so its titles count as held) one write removes the keys taken, replaces
+the `have.` keys with the phone's records and adds `phone` if missing; nothing is written when none
+of that changed. A queue that can't be read is skipped silently: the
 sync goes on as before.
 
 ### The Mac reads the queue with the quick look

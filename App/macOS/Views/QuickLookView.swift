@@ -2,7 +2,7 @@ import JellyfinKit
 import SwiftUI
 
 /// The overlay a title opens into: poster, facts, overview, progress, Resume or Play, Start over,
-/// Mark watched, Download to iPhone. ← → move along the row; Esc closes.
+/// Mark watched, Download to iPhone (On iPhone once the phone holds it). ← → move along the row; Esc closes.
 struct QuickLookView: View {
     @Environment(AppModel.self) private var model
     let item: BaseItem
@@ -80,7 +80,10 @@ struct QuickLookView: View {
                         ActionButton(title: watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
                             .disabled(marking)
                     }
-                    if SendToPhone.offers(shown, prefs: sendPrefs) {
+                    if SendToPhone.offers(shown, prefs: sendPrefs) && SendToPhone.isOnPhone(shown.id, in: sendPrefs) {
+                        ActionButton(title: "On iPhone", icon: "iphone") {}
+                            .disabled(true)
+                    } else if SendToPhone.offers(shown, prefs: sendPrefs) {
                         let queued = SendToPhone.isQueued(shown.id, in: sendPrefs)
                         ActionButton(title: queued ? "Queued for iPhone" : "Download to iPhone",
                                      icon: queued ? "checkmark" : "iphone") { Task { await send(!queued) } }

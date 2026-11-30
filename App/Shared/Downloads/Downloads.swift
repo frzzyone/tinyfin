@@ -47,6 +47,9 @@ final class Downloads {
     var isOnline = true
     /// The download being played: never deleted from under the player.
     var playingId: String?
+    /// Counts posters saved: a row shows its poster by the file being there, which SwiftUI can't
+    /// watch, so it reads this to redraw when one arrives.
+    private(set) var postersArrived = 0
 
     @ObservationIgnored let store: DownloadStore
     @ObservationIgnored private var queue: ProgressQueue
@@ -176,7 +179,7 @@ final class Downloads {
             if !missing.isEmpty {
                 updated.item.mediaSources![0].mediaStreams?.removeAll { $0.type == .subtitle && missing.contains($0.index) }
             }
-            save(updated)   // also redraws the lists, which now have the poster
+            save(updated)
         }
     }
 
@@ -187,25 +190,24 @@ final class Downloads {
         request.allowsCellularAccess = false   // like the downloads; a remux's picture tracks are hundreds of MB
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, record(id) != nil else { return false }
-        return (try? data.write(to: store.file(id, name), options: .atomic)) != nil
+        guard (try? data.write(to: store.file(id, name), options: .atomic)) != nil else { return false }
+        if name == LocalPlaybackService.posterFile { postersArrived += 1 }
+        return true
     }
 
     /// Posters that didn't come with their download (the app was suspended, the server was slow
     /// or offline) are asked for again whenever the downloads sync.
     private func fetchMissingPosters(_ server: DownloadServer) async {
         for record in records where !FileManager.default.fileExists(atPath: store.file(record.id, LocalPlaybackService.posterFile).path) {
-            guard let url = server.posterURL(for: record.item),
-                  await fetch(url, to: LocalPlaybackService.posterFile, of: record.id, server: server),
-                  let current = self.record(record.id) else { continue }
-            save(current)   // redraws the lists
+            if let url = server.posterURL(for: record.item) { await fetch(url, to: LocalPlaybackService.posterFile, of: record.id, server: server) }
         }
     }
 
     /// Titles the Mac queued (`SendToPhone`), downloaded as if tapped here. One already here, or
     /// gone from the server, leaves the queue too; any other failure leaves the rest for next time.
     /// Before Smart Downloads and Downloads for you, so they count against those.
-    private func takeSent(_ server: DownloadServer) async {
-        guard let prefs = try? await server.customPreferences(id: SendToPhone.recordId) else { return }
+    private func takeSent(_ server: DownloadServer) async -> (prefs: [String: String], taken: [String])? {
+        guard let prefs = try? await server.customPreferences(id: SendToPhone.recordId) else { return nil }
         var taken: [String] = []
         for id in SendToPhone.queued(prefs) {
             if record(id) == nil {
@@ -218,10 +220,19 @@ final class Downloads {
             }
             taken.append(id)
         }
-        guard !taken.isEmpty || !SendToPhone.hasPhone(prefs) else { return }
+        return (prefs, taken)
+    }
+
+    /// At the end of a sync, one write: what was taken off the queue, and what the phone now holds
+    /// (the Mac shows those as On iPhone). Nothing is written when neither changed.
+    /// ponytail: a delete on the phone reaches the Mac at the next sync, not at once.
+    private func tellTheMac(_ sent: (prefs: [String: String], taken: [String])?, server: DownloadServer) async {
+        guard let sent else { return }
+        let held = Set(records.map(\.id))
+        guard !sent.taken.isEmpty || !SendToPhone.hasPhone(sent.prefs) || SendToPhone.held(sent.prefs) != held else { return }
         // Read again just before writing: the Mac may have queued something meanwhile.
-        let fresh = (try? await server.customPreferences(id: SendToPhone.recordId)) ?? prefs
-        try? await server.setCustomPreferences(SendToPhone.taking(taken, from: fresh), id: SendToPhone.recordId)
+        let fresh = (try? await server.customPreferences(id: SendToPhone.recordId)) ?? sent.prefs
+        try? await server.setCustomPreferences(SendToPhone.taking(sent.taken, holding: held, from: fresh), id: SendToPhone.recordId)
     }
 
     /// Subtitle tracks that didn't come with their download, asked for again whenever the downloads
@@ -396,7 +407,7 @@ final class Downloads {
         syncing = true
         defer { syncing = false }
         let settled = await queue.flush(to: server)
-        await takeSent(server)
+        let sent = await takeSent(server)
         await fetchMissingPosters(server)
         for (id, watched) in settled where watched {
             guard let finished = record(id), finished.isDone else { continue }
@@ -409,6 +420,7 @@ final class Downloads {
         guard let nextUp = try? await server.nextUp(limit: DownloadPlanner.shows, seriesId: nil),
               let resume = try? await server.resumeItems(limit: 12) else {
             await startNext()
+            await tellTheMac(sent, server: server)
             await fetchMissingSubtitles(server)
             return
         }
@@ -429,6 +441,7 @@ final class Downloads {
         for id in plan.delete { delete(id, byUser: false) }
         for item in plan.download { await download(item, kind: .forYou) }
         await startNext()
+        await tellTheMac(sent, server: server)
         await fetchMissingSubtitles(server)
     }
 

@@ -112,7 +112,8 @@ downloaded episode swaps it for the next one, and Tinyfin keeps the next three e
 are watching and three Continue watching films ready by itself, up to 30 GB. Opened with no
 connection, the app goes straight to Downloads. Signing out deletes them. On the Mac, Download to
 iPhone in a title's quick look queues it on your server; the phone downloads it the next time it
-syncs (when you open it, or in the background when iOS allows).
+syncs (when you open it, or in the background when iOS allows). Titles already on the phone show
+On iPhone instead.
 
 To run it on your phone, put your team in `App/Signing.local.xcconfig` (git-ignored):
 

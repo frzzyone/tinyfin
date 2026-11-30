@@ -22,4 +22,5 @@
 ## 5. End to end
 
 - [x] 5.1 Against the local server: queue on the Mac debug build, then sync the iPhone simulator; the film downloads on the phone and the Mac's quick look offers Download to iPhone again. Then `openspec validate send-to-iphone --strict`
+- [x] 5.3 Device testing follow-ups (1.4.0 build 24 on TestFlight): the phone writes `have.<id>` for every download it holds at the end of each sync, only when it changed, and the Mac's quick look shows On iPhone (disabled) for those; a download's poster redraws its row as soon as the file arrives (`Downloads.postersArrived`), not when the record next changes; verify with DownloadsTests (held keys written once, a delete clears them at the next sync, the poster redraw signal) and SendToPhoneTests
 - [ ] 5.2 Manual on the user's devices (in `manual-checklist.md`): queue a film on the Mac in the evening, open the iPhone on Wi-Fi, the film is in Downloads

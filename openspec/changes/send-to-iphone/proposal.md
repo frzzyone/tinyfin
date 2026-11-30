@@ -18,9 +18,10 @@ phone to find it again.
   Download on the phone (same copy rules, Wi-Fi only, shown in Downloads), and takes it off the
   queue.
 - The Mac shows the action only once an iPhone signed in to the same user has synced at least
-  once, so Mac-only users never see it.
+  once, so Mac-only users never see it. A title the phone already holds (downloading or
+  downloaded, as of its last sync) shows **On iPhone** instead, disabled.
 - Out of scope: sending a whole series or season, choosing which of several iPhones gets it (the
-  first to sync takes it), the Mac showing what the phone already holds, sending from the Apple TV,
+  first to sync takes it), sending from the Apple TV,
   and a push to wake the phone (iOS decides when background refresh runs).
 
 ## Capabilities

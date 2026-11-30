@@ -312,6 +312,7 @@ struct DownloadPoster: View {
 
     var body: some View {
         let url = model.downloads.store.file(record.id, LocalPlaybackService.posterFile)
+        let _ = model.downloads.postersArrived
         Artwork(url: FileManager.default.fileExists(atPath: url.path) ? url : nil, title: "", toneID: record.item.seriesId ?? record.id)
             .frame(width: 56, height: 84)
             .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
