@@ -336,6 +336,11 @@ final class DownloadsTests: XCTestCase {
         var userData: [String: UserItemData] = [:]
         var updates: [String] = []
         var subtitleAsks: [Int] = []
+        /// The record `SendToPhone` keeps; nil reads fail as with no connection.
+        var prefs: [String: String]? = [:]
+        var prefWrites = 0
+        /// Items whose fetch fails as with no connection.
+        var unreachable: Set<String> = []
         let files: URL
 
         init(files: URL) { self.files = files }
@@ -345,8 +350,18 @@ final class DownloadsTests: XCTestCase {
             return stream
         }
         func item(id: String) async throws -> BaseItem {
-            guard let item = items[id] else { throw JellyfinError.noPlayableStream(nil) }
+            if unreachable.contains(id) { throw URLError(.notConnectedToInternet) }
+            guard let item = items[id] else { throw JellyfinError.server(status: 404, message: nil) }
             return item
+        }
+        func customPreferences(id: String) async throws -> [String: String] {
+            guard id == SendToPhone.recordId, let prefs else { throw URLError(.notConnectedToInternet) }
+            return prefs
+        }
+        func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
+            guard id == SendToPhone.recordId, prefs != nil else { throw URLError(.notConnectedToInternet) }
+            prefs = preferences
+            prefWrites += 1
         }
         func nextUp(limit: Int, seriesId: String?) async throws -> [BaseItem] {
             seriesId.map { nextUpBySeries[$0].map { [$0] } ?? [] } ?? nextUpRow
@@ -486,6 +501,51 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(downloads.record("remux")?.source?.subtitleStreams.map(\.index), [2])
     }
 
+    /// What the Mac sent: taken as the user's own download and off the queue; one already here or
+    /// gone from the server leaves without a download; Jellyfin's own entries aren't written back.
+    func testTheMacsQueueIsTakenOnTheSync() async throws {
+        let sent = film("sent", bitrate: 5_000_000), had = film("had", bitrate: 5_000_000)
+        server.items = ["sent": sent, "had": had]
+        server.streams = ["sent": stream(sent, copy: false), "had": stream(had, copy: false)]
+        let downloads = makeDownloads()
+        await downloads.download(had)
+        server.prefs = ["item.sent": "2026-11-30T10:00:00Z", "item.had": "2026-11-30T10:01:00Z",
+                        "item.gone": "2026-11-30T10:02:00Z", "skipForwardLength": "15000"]
+        await downloads.sync()
+        XCTAssertEqual(downloads.record("sent")?.kind, .user)
+        XCTAssertEqual(downloads.records.filter { $0.id == "had" }.count, 1, "one copy")
+        XCTAssertNil(downloads.record("gone"))
+        XCTAssertEqual(server.prefs?.keys.sorted(), ["phone"], "taken; the phone marked; nothing of Jellyfin's")
+    }
+
+    func testTheQueueWaitsWhileTheServerIsOutOfReach() async {
+        let a = film("a", bitrate: 5_000_000)
+        server.items = ["a": a]
+        server.streams = ["a": stream(a, copy: false)]
+        server.unreachable = ["b"]
+        server.prefs = ["item.b": "2026-11-30T10:00:00Z", "item.a": "2026-11-30T10:01:00Z", "phone": "2026-11-29T08:00:00Z"]
+        let downloads = makeDownloads()
+        await downloads.sync()
+        XCTAssertNil(downloads.record("a"), "taken in order: b failed, so a waits too")
+        XCTAssertEqual(server.prefWrites, 0)
+        server.prefs = nil
+        await downloads.sync()
+        XCTAssertNil(downloads.record("a"))
+        server.unreachable = []
+        server.prefs = ["item.b": "2026-11-30T10:00:00Z", "item.a": "2026-11-30T10:01:00Z", "phone": "2026-11-29T08:00:00Z"]
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("a"))
+        XCTAssertEqual(server.prefs, ["phone": "2026-11-29T08:00:00Z"])
+    }
+
+    func testThePhoneMarksItselfOnTheFirstSync() async {
+        let downloads = makeDownloads()
+        await downloads.sync()
+        XCTAssertTrue(SendToPhone.hasPhone(server.prefs ?? [:]))
+        await downloads.sync()
+        XCTAssertEqual(server.prefWrites, 1, "nothing to write the second time")
+    }
+
     func testACopyStoresItsStartAndEndsItsEncode() async throws {
         let item = film("remux")
         server.streams["remux"] = stream(item, copy: true, session: "ps1")
@@ -623,5 +683,48 @@ final class DownloadsTests: XCTestCase {
         await downloads.sync()
         XCTAssertEqual(downloads.records.map(\.id).sorted(), ["e4", "e6"], "three asked for, e5 already watched")
         XCTAssertEqual(Set(downloads.records.map(\.kind)), [.forYou])
+    }
+}
+
+final class SendToPhoneTests: XCTestCase {
+    /// What a read returns: Jellyfin's own entries beside the queue.
+    let read = ["skipForwardLength": "15000", "tvhome": "", "chromecastVersion": "stable",
+                "item.b": "2026-11-30T11:00:00Z", "item.a": "2026-11-30T10:00:00Z"]
+
+    func testQueuedOldestFirstAndJellyfinsEntriesIgnored() {
+        XCTAssertEqual(SendToPhone.queued(read), ["a", "b"])
+        XCTAssertTrue(SendToPhone.isQueued("a", in: read))
+        XCTAssertFalse(SendToPhone.isQueued("c", in: read))
+        XCTAssertFalse(SendToPhone.hasPhone(read))
+        XCTAssertTrue(SendToPhone.hasPhone(["phone": "2026-11-29T08:00:00Z"]))
+    }
+
+    func testTheMacAddsAndRemovesOneItemAndWritesOnlyTheQueue() {
+        let now = ISO8601DateFormatter().date(from: "2026-11-30T12:00:00Z")!
+        let added = SendToPhone.setting("c", queued: true, in: read, now: now)
+        XCTAssertEqual(added, ["item.a": "2026-11-30T10:00:00Z", "item.b": "2026-11-30T11:00:00Z",
+                               "item.c": "2026-11-30T12:00:00Z"])
+        XCTAssertEqual(SendToPhone.queued(added).last, "c", "the newest goes last")
+        XCTAssertEqual(SendToPhone.setting("a", queued: false, in: read), ["item.b": "2026-11-30T11:00:00Z"])
+    }
+
+    /// The Mac's button: films and episodes, once an iPhone has synced.
+    func testTheMacOffersItForFilmsAndEpisodesOnceThereIsAnIPhone() {
+        var film = movie(), episode = movie(), series = movie()
+        episode.type = .episode
+        series.type = .series
+        let phone = ["phone": "2026-11-29T08:00:00Z"]
+        XCTAssertTrue(SendToPhone.offers(film, prefs: phone))
+        XCTAssertTrue(SendToPhone.offers(episode, prefs: phone))
+        XCTAssertFalse(SendToPhone.offers(series, prefs: phone))
+        XCTAssertFalse(SendToPhone.offers(film, prefs: read), "no iPhone has synced")
+        film.id = "a"
+        XCTAssertTrue(SendToPhone.isQueued(film.id, in: read), "reads Queued for iPhone")
+    }
+
+    func testThePhoneRemovesWhatItTookAndMarksItselfOnce() {
+        let taken = SendToPhone.taking(["a"], from: read, now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(taken, ["item.b": "2026-11-30T11:00:00Z", "phone": "1970-01-01T00:00:00Z"])
+        XCTAssertEqual(SendToPhone.taking(["b"], from: taken)["phone"], "1970-01-01T00:00:00Z", "kept, not moved")
     }
 }

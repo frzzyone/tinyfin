@@ -110,7 +110,9 @@ already that small is downloaded as it is. Downloads run in the background on Wi
 in the same player, and where you stop is sent to the server once it can be reached. Finishing a
 downloaded episode swaps it for the next one, and Tinyfin keeps the next three episodes of three shows you
 are watching and three Continue watching films ready by itself, up to 30 GB. Opened with no
-connection, the app goes straight to Downloads. Signing out deletes them.
+connection, the app goes straight to Downloads. Signing out deletes them. On the Mac, Download to
+iPhone in a title's quick look queues it on your server; the phone downloads it the next time it
+syncs (when you open it, or in the background when iOS allows).
 
 To run it on your phone, put your team in `App/Signing.local.xcconfig` (git-ignored):
 

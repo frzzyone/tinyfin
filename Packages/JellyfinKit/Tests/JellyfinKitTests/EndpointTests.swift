@@ -56,6 +56,32 @@ final class ServerEndpointTests: XCTestCase {
     }
 }
 
+final class CustomPreferencesTests: XCTestCase {
+    /// Tinyfin's own record: the keys keep their case both ways (the model key strategy would
+    /// turn `item.x` into `Item.x`), and Jellyfin's own entries in the reply come through as text.
+    func testReadAndReplaceKeepKeysAsTheyAre() async throws {
+        let server = StubServer()
+        server.on("GET", "/DisplayPreferences/tinyfin-send-to-iphone", json: #"""
+            {"Id":"x","SortBy":"SortName","CustomPrefs":{"item.ab12":"2026-11-30T10:00:00Z","phone":"2026-11-29T08:00:00Z","tvhome":null,"chromecastVersion":"stable"},"Client":"Tinyfin"}
+            """#)
+        server.on("POST", "/DisplayPreferences/tinyfin-send-to-iphone", status: 204, json: "")
+        let client = server.client()
+        let prefs = try await client.customPreferences(id: "tinyfin-send-to-iphone")
+        XCTAssertEqual(prefs, ["item.ab12": "2026-11-30T10:00:00Z", "phone": "2026-11-29T08:00:00Z", "chromecastVersion": "stable"])
+        let get = server.lastRequest(path: "/DisplayPreferences/tinyfin-send-to-iphone")
+        XCTAssertEqual(queryValue(get, "client"), "Tinyfin")
+        XCTAssertEqual(queryValue(get, "userId"), "user1")
+
+        try await client.setCustomPreferences(["item.ab12": "2026-11-30T10:00:00Z"], id: "tinyfin-send-to-iphone")
+        let post = server.lastRequest(path: "/DisplayPreferences/tinyfin-send-to-iphone")
+        XCTAssertEqual(post?.httpMethod, "POST")
+        XCTAssertEqual(queryValue(post, "client"), "Tinyfin")
+        let body = jsonBody(post)
+        XCTAssertEqual(body["CustomPrefs"] as? [String: String], ["item.ab12": "2026-11-30T10:00:00Z"])
+        XCTAssertEqual(body["Client"] as? String, "Tinyfin")
+    }
+}
+
 final class BrowsingEndpointTests: XCTestCase {
     func testLibrariesFilteredToVideo() async throws {
         let server = StubServer()

@@ -36,6 +36,13 @@ Read from Jellyfin's source (`DisplayPreferencesController`, `DisplayPreferences
 non-GUID id is hashed to one, keys and values have no length limit (only the client name, 32), and
 a POST replaces the record's whole custom set.
 
+Checked against Jellyfin 12.4.0 (`jellyfin/jellyfin:12.4.20261026-211555` in Docker, a non-admin
+user, through the JellyfinKit calls): a new id reads as Jellyfin's built-in entries only
+(`chromecastVersion`, `skipForwardLength`, `skipBackLength`, `enableNextVideoInfoOverlay`, and after
+a write also `dashboardTheme`, `tvhome`), which every read includes and which the queue ignores; a
+write then read returns the keys; a second write replaces them; another id is untouched; and the
+user's views and playlists are unchanged.
+
 Alternatives: a Jellyfin playlist (atomic add and remove, but it shows up as a playlist in every
 client and in the web UI); a tag or favourite on the item (changes the user's library data, and
 tags need edit rights); iCloud (a second account and entitlement, tied to the Apple ID instead of
@@ -45,8 +52,9 @@ the Jellyfin user, and the Mac app ships outside the App Store).
 
 Because a POST replaces the set, each side GETs the record, changes only the keys it means to
 (the Mac one `item.` key, the phone the `item.` keys it took plus `phone`), and POSTs it straight
-back. The body is the DTO the GET returned with the new `CustomPrefs`; Jellyfin also rewrites the
-record's other fields from the body, which are this record's own and unused.
+back. The body carries only `Id`, `Client` and the new `CustomPrefs`: Jellyfin rewrites the
+record's other fields from the body (defaults when absent), and they are this record's own and
+unused.
 
 ### The phone takes the queue early in the sync
 
@@ -65,9 +73,10 @@ button from it. Pressing it does the read-change-write and shows the result. No 
 
 ### Where the code lives
 
-JellyfinKit: `displayPreferences(id:)` and `setDisplayPreferences(_:id:)` for client
-`JellyfinKitInfo.clientName`, with a `DisplayPreferences` model that keeps `CustomPrefs` and the
-rest as Jellyfin sent it. App/Shared/Downloads: a small `SendToPhone` enum with the id, the key
+JellyfinKit: `customPreferences(id:)` and `setCustomPreferences(_:id:)` for client
+`JellyfinKitInfo.clientName`, as a plain `[String: String]`. They go through JSONSerialization,
+not the model coders: JSONCoding's key strategy recases dictionary keys too (`item.x` would be
+sent as `Item.x`). App/Shared/Downloads: a small `SendToPhone` enum with the id, the key
 format and the pure "what to take / what to write" logic, tested without a server.
 
 ## Risks / Trade-offs

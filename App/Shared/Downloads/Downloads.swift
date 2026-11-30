@@ -28,6 +28,9 @@ protocol DownloadServer: ProgressServer {
     func request(_ url: URL) -> URLRequest
     func subtitleURL(itemId: String, mediaSourceId: String, streamIndex: Int, picture: Bool) -> URL
     func posterURL(for item: BaseItem) -> URL?
+    /// Tinyfin's own strings on the server: the queue the Mac fills (`SendToPhone`).
+    func customPreferences(id: String) async throws -> [String: String]
+    func setCustomPreferences(_ preferences: [String: String], id: String) async throws
 }
 
 /// Films and episodes on the phone: starting, finishing, retrying and deleting downloads, sending
@@ -196,6 +199,29 @@ final class Downloads {
                   let current = self.record(record.id) else { continue }
             save(current)   // redraws the lists
         }
+    }
+
+    /// Titles the Mac queued (`SendToPhone`), downloaded as if tapped here. One already here, or
+    /// gone from the server, leaves the queue too; any other failure leaves the rest for next time.
+    /// Before Smart Downloads and Downloads for you, so they count against those.
+    private func takeSent(_ server: DownloadServer) async {
+        guard let prefs = try? await server.customPreferences(id: SendToPhone.recordId) else { return }
+        var taken: [String] = []
+        for id in SendToPhone.queued(prefs) {
+            if record(id) == nil {
+                do {
+                    await download(try await server.item(id: id))
+                } catch JellyfinError.server(status: 404, _) {
+                } catch {
+                    break
+                }
+            }
+            taken.append(id)
+        }
+        guard !taken.isEmpty || !SendToPhone.hasPhone(prefs) else { return }
+        // Read again just before writing: the Mac may have queued something meanwhile.
+        let fresh = (try? await server.customPreferences(id: SendToPhone.recordId)) ?? prefs
+        try? await server.setCustomPreferences(SendToPhone.taking(taken, from: fresh), id: SendToPhone.recordId)
     }
 
     /// Subtitle tracks that didn't come with their download, asked for again whenever the downloads
@@ -370,6 +396,7 @@ final class Downloads {
         syncing = true
         defer { syncing = false }
         let settled = await queue.flush(to: server)
+        await takeSent(server)
         await fetchMissingPosters(server)
         for (id, watched) in settled where watched {
             guard let finished = record(id), finished.isDone else { continue }
@@ -452,6 +479,10 @@ struct JellyfinDownloadServer: DownloadServer {
     }
     func resumeItems(limit: Int) async throws -> [BaseItem] { try await client.resumeItems(limit: limit, withMediaSources: true) }
     func endEncoding(playSessionId: String) async throws { try await client.endEncoding(playSessionId: playSessionId) }
+    func customPreferences(id: String) async throws -> [String: String] { try await client.customPreferences(id: id) }
+    func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
+        try await client.setCustomPreferences(preferences, id: id)
+    }
     func userData(itemId: String) async throws -> UserItemData? { try await client.userData(itemId: itemId) }
     func updateUserData(_ itemId: String, positionSeconds: Double, played: Bool, lastPlayed: Date) async throws -> UserItemData {
         try await client.updateUserData(itemId, positionSeconds: positionSeconds, played: played, lastPlayed: lastPlayed)

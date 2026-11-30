@@ -168,6 +168,24 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// Tinyfin's own strings on the server, per user: Jellyfin's display preferences for client
+    /// `Tinyfin` under `id`, which no library view or other client shows. Read with
+    /// JSONSerialization, as the key strategy would change the keys' case.
+    public func customPreferences(id: String) async throws -> [String: String] {
+        let data = try await send(makeRequest("GET", "/DisplayPreferences/\(id)",
+                                              query: ["userId": try requireUserId(), "client": JellyfinKitInfo.clientName]))
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (object?["CustomPrefs"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+    }
+
+    /// Replaces the whole set under `id` (Jellyfin keeps no other part of it).
+    public func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["Id": id, "Client": JellyfinKitInfo.clientName,
+                                                               "CustomPrefs": preferences], options: [.sortedKeys])
+        _ = try await send(makeRequest("POST", "/DisplayPreferences/\(id)",
+                                       query: ["userId": try requireUserId(), "client": JellyfinKitInfo.clientName], body: body))
+    }
+
     public func item(id: String) async throws -> BaseItem {
         try await get("/Items/\(id)", query: ["userId": try requireUserId()])
     }

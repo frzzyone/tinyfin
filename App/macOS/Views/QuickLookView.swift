@@ -2,7 +2,7 @@ import JellyfinKit
 import SwiftUI
 
 /// The overlay a title opens into: poster, facts, overview, progress, Resume or Play, Start over,
-/// Mark watched. ← → move along the row; Esc closes.
+/// Mark watched, Download to iPhone. ← → move along the row; Esc closes.
 struct QuickLookView: View {
     @Environment(AppModel.self) private var model
     let item: BaseItem
@@ -13,6 +13,8 @@ struct QuickLookView: View {
     @State private var details: BaseItem?
     @State private var marking = false
     @State private var markError: String?
+    /// The queue the iPhone takes from (`SendToPhone`), read with the item.
+    @State private var sendPrefs: [String: String] = [:]
 
     private var shown: BaseItem {
         var merged = details ?? item
@@ -78,6 +80,12 @@ struct QuickLookView: View {
                         ActionButton(title: watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
                             .disabled(marking)
                     }
+                    if SendToPhone.offers(shown, prefs: sendPrefs) {
+                        let queued = SendToPhone.isQueued(shown.id, in: sendPrefs)
+                        ActionButton(title: queued ? "Queued for iPhone" : "Download to iPhone",
+                                     icon: queued ? "checkmark" : "iphone") { Task { await send(!queued) } }
+                            .disabled(marking)
+                    }
                     Spacer()
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +101,15 @@ struct QuickLookView: View {
             details = nil
             markError = nil
             guard let client = model.client else { return }
+            async let prefs = try? client.customPreferences(id: SendToPhone.recordId)
             details = try? await client.item(id: item.id)
+            sendPrefs = await prefs ?? [:]
+            #if DEBUG
+            // Check hook: TJ_SEND_TO_IPHONE=1 presses Download to iPhone (clicks don't reach a background app).
+            if ProcessInfo.processInfo.environment["TJ_SEND_TO_IPHONE"] != nil, SendToPhone.offers(shown, prefs: sendPrefs) {
+                await send(true)
+            }
+            #endif
         }
     }
 
@@ -109,6 +125,22 @@ struct QuickLookView: View {
         if let genres = shown.genres, !genres.isEmpty { parts.append(genres.prefix(2).joined(separator: ", ")) }
         parts += shown.formatBadges
         return parts.joined(separator: " · ")
+    }
+
+    /// Read just before writing: the phone may have taken from the queue meanwhile.
+    private func send(_ queued: Bool) async {
+        guard let client = model.client else { return }
+        marking = true
+        defer { marking = false }
+        do {
+            let current = try await client.customPreferences(id: SendToPhone.recordId)
+            let updated = SendToPhone.setting(shown.id, queued: queued, in: current)
+            try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
+            sendPrefs = updated
+            markError = nil
+        } catch {
+            markError = describe(error)
+        }
     }
 
     private func mark(_ played: Bool) async {
