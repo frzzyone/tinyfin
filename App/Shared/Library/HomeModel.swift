@@ -72,6 +72,31 @@ enum HomeRules {
     static func dayNumber(_ now: Date) -> Int { Int(now.timeIntervalSince1970 / 86_400) }
 }
 
+/// Home's first rows offline, from the finished downloads with the positions the phone keeps:
+/// what was started and not finished, and per series that was watched, its next downloaded episode.
+struct OfflineHome {
+    var continueWatching: [BaseItem] = []
+    var nextUp: [BaseItem] = []
+
+    init(downloads items: [BaseItem]) {
+        // ISO 8601 in UTC from both the server and the phone, so the text sorts as the date does.
+        let lastPlayed = { (item: BaseItem) in item.userData?.lastPlayedDate ?? "" }
+        continueWatching = items.filter { $0.resumePositionSeconds != nil && $0.userData?.played != true }
+            .sorted { lastPlayed($0) > lastPlayed($1) }
+        let shows = Dictionary(grouping: items.filter { $0.type == .episode && $0.seriesId != nil }) { $0.seriesId! }
+        nextUp = shows.values.compactMap { episodes -> (BaseItem, String)? in
+            let started = episodes.filter { $0.userData?.played == true || $0.resumePositionSeconds != nil }
+            guard let latest = started.map(lastPlayed).max(),
+                  let next = episodes.filter({ $0.userData?.played != true })
+                      .min(by: { ($0.parentIndexNumber ?? 0, $0.indexNumber ?? 0) < ($1.parentIndexNumber ?? 0, $1.indexNumber ?? 0) }),
+                  next.resumePositionSeconds == nil   // started: it is in Continue watching
+            else { return nil }
+            return (next, latest)
+        }
+        .sorted { $0.1 > $1.1 }.map(\.0)
+    }
+}
+
 /// Home: the hero, the fixed rows, and today's discovery rows, each loaded on its own. Given a
 /// library, it is that tab's discovery rows instead (`DiscoveryKind.forLibrary`), drawn from it alone.
 @MainActor
@@ -85,13 +110,17 @@ final class HomeModel {
     @ObservationIgnored private let now: () -> Date
     /// A library tab's rows rather than Home's.
     @ObservationIgnored private let library: (id: String, shows: Bool)?
+    /// Offline (the iPhone): the rows that lead Home, from the downloads.
+    @ObservationIgnored private let offline: @MainActor () -> OfflineHome?
 
     static let continueID = "continue", nextUpID = "nextUp", latestID = "latest", genreID = "genre"
 
-    init(service: LibraryService, library: BaseItem? = nil, now: @escaping () -> Date = Date.init) {
+    init(service: LibraryService, library: BaseItem? = nil, now: @escaping () -> Date = Date.init,
+         offline: @escaping @MainActor () -> OfflineHome? = { nil }) {
         self.service = service
         self.library = library.map { ($0.id, $0.collectionType?.lowercased() == "tvshows") }
         self.now = now
+        self.offline = offline
     }
 
     /// Rows this page shows, in order, before anything is loaded.
@@ -150,6 +179,13 @@ final class HomeModel {
     }
 
     private func loadHeroAndContinue() async {
+        // Offline, lead with what can play; nothing downloaded to lead with means no hero.
+        if let offline = offline() {
+            hero = offline.continueWatching.first ?? offline.nextUp.first
+            heroError = nil
+            set(Self.continueID, items: offline.continueWatching)
+            return
+        }
         do {
             let items = try await service.resumeItems()
             hero = items.first
@@ -175,6 +211,8 @@ final class HomeModel {
             let (items, subtitle) = try await fetch(rowID: rowID)
             set(rowID, items: items, subtitle: subtitle)
         } catch is CancellationError {
+        } catch OfflineError.notSaved {
+            set(rowID)   // offline, a row never loaded is left out rather than shown as an error
         } catch {
             set(rowID, error: describe(error))
         }
@@ -186,6 +224,7 @@ final class HomeModel {
         let titles: [ItemKind] = library.map { $0.shows ? [.series] : [.movie] } ?? [.movie]
         switch rowID {
         case Self.nextUpID:
+            if let offline = offline() { return (offline.nextUp, nil) }
             return (try await service.nextUp(limit: 24, seriesId: nil), nil)
         case Self.latestID:
             // However old: a quiet server still shows what arrived last, as Jellyfin's own home does.
@@ -273,7 +312,9 @@ final class HomeModel {
 
     private func set(_ rowID: String, items: [BaseItem] = [], error: String? = nil, subtitle: String? = nil) {
         guard let index = rows.firstIndex(where: { $0.id == rowID }) else { return }
-        rows[index].items = items
+        // Once each: Latest can list a series twice, and a repeated card draws blank.
+        var seen = Set<String>()
+        rows[index].items = items.filter { seen.insert($0.id).inserted }
         rows[index].error = error
         if rowID == DiscoveryKind.decade.rawValue, let subtitle { rows[index].title = subtitle }
         else if let subtitle, rowID == DiscoveryKind.becauseYouWatched.rawValue { rows[index].title = subtitle.prefix(1).uppercased() + subtitle.dropFirst() }

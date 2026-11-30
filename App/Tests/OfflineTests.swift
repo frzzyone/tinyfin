@@ -1,0 +1,190 @@
+import JellyfinKit
+import XCTest
+@testable import TinyJellyfin
+
+/// Browsing offline on the iPhone: saved answers, the reachability state, and Home's downloaded rows.
+@MainActor
+final class OfflineTests: XCTestCase {
+    var root: URL!
+    var service: FakeLibraryService!
+    var reachability: ServerReachability!
+    var downloaded: [BaseItem] = []
+
+    override func setUp() {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString)")
+        service = FakeLibraryService()
+        reachability = ServerReachability()
+        downloaded = []
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+    func makeLibrary() -> CachedLibrary {
+        CachedLibrary(base: service, folder: CachedLibrary.folder(server: URL(string: "http://home.test")!, userId: "u", root: root),
+                      reachability: reachability) { [unowned self] in downloaded }
+    }
+
+    // MARK: Saved answers
+
+    func testANetworkFailureServesTheSavedAnswerAndLaterCallsSkipTheServer() async throws {
+        let library = makeLibrary()
+        service.resume = [item("finch")]
+        service.onItems = { _ in [item("dune")] }
+        let grid = ItemQuery(types: [.movie])
+        _ = try await library.items(grid)
+        let answer = try await library.resumeItems()
+        XCTAssertEqual(answer.map(\.id), ["finch"], "online: the server's answer")
+
+        service.errors = ["resume", "items"]
+        let saved = try await library.resumeItems()
+        XCTAssertEqual(saved.map(\.id), ["finch"], "the server gone: the saved answer")
+        XCTAssertTrue(reachability.isOffline)
+        let asked = service.queries.count
+        let page = try await library.items(grid).items
+        XCTAssertEqual(page.map(\.id), ["dune"])
+        XCTAssertEqual(service.queries.count, asked, "offline, the server isn't asked")
+    }
+
+    func testAPageNeverLoadedIsNotAvailableOffline() async {
+        reachability.unreachable()
+        do {
+            _ = try await makeLibrary().seasons(seriesId: "severance")
+            XCTFail("nothing was saved")
+        } catch {
+            XCTAssertEqual(describe(error), "Not available offline")
+        }
+    }
+
+    func testQueriesThatDifferInPageOrFilterKeepTheirOwnAnswers() async throws {
+        let library = makeLibrary()
+        service.onItems = { query in
+            (0..<120).map { item("\(query.filters.first?.rawValue ?? "all")-\($0)") }
+        }
+        let first = ItemQuery(types: [.movie])
+        var second = first
+        second.startIndex = 60
+        let unwatched = ItemQuery(types: [.movie], filters: [.unplayed])
+        for query in [first, second, unwatched] { _ = try await library.items(query) }
+
+        reachability.unreachable()
+        let firstPage = try await library.items(first).items
+        XCTAssertEqual(firstPage.first?.id, "all-0")
+        let secondPage = try await library.items(second).items
+        XCTAssertEqual(secondPage.first?.id, "all-60")
+        let unwatchedPage = try await library.items(unwatched).items
+        XCTAssertEqual(unwatchedPage.first?.id, "IsUnplayed-0")
+    }
+
+    func testAServerErrorIsNotHiddenByTheSavedAnswer() async throws {
+        let library = makeLibrary()
+        service.latestItems = [item("finch")]
+        _ = try await library.latest(limit: 24)
+        service.errors = ["latest"]
+        service.failure = { _ in JellyfinError.server(status: 500, message: nil) }
+        do {
+            _ = try await library.latest(limit: 24)
+            XCTFail("a 500 is the server's answer")
+        } catch {
+            XCTAssertEqual(error as? JellyfinError, .server(status: 500, message: nil))
+        }
+        XCTAssertFalse(reachability.isOffline)
+    }
+
+    func testASavedCardOfADownloadShowsThePhonesPosition() async throws {
+        let library = makeLibrary()
+        service.latestItems = [item("finch"), item("dune")]
+        _ = try await library.latest(limit: 24)
+        downloaded = [item("finch", position: 2400)]
+        reachability.unreachable()
+        let items = try await library.latest(limit: 24)
+        XCTAssertEqual(items.first?.resumePositionSeconds, 2400)
+        XCTAssertNil(items.last?.resumePositionSeconds)
+    }
+
+    // MARK: Search
+
+    func testOfflineSearchFindsSavedAndDownloadedTitlesIgnoringCaseAndAccents() async throws {
+        let library = makeLibrary()
+        var amelie = item("amelie")
+        amelie.name = "Amélie"
+        service.onItems = { _ in [item("dune"), amelie] }
+        _ = try await library.items(ItemQuery(parentId: "films"))
+        var episode = item("vie", type: .episode)
+        episode.name = "La vie d'Amelie"
+        downloaded = [episode, amelie]
+
+        reachability.unreachable()
+        var query = ItemQuery()
+        query.searchTerm = "AMELIE"
+        let found = try await library.items(query)
+        XCTAssertEqual(found.items.map(\.name), ["Amélie", "La vie d'Amelie"], "once each, by name")
+        XCTAssertEqual(found.totalRecordCount, 2)
+    }
+
+    func testSignOutDeletesTheSavedPages() async throws {
+        service.libraryList = [item("films", type: .collectionFolder)]
+        _ = try await makeLibrary().libraries()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
+        CachedLibrary.clear(root: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    // MARK: Reachability
+
+    func testAProbeDecidesWhenTheServerIsBack() async {
+        var answers = false
+        var probes = 0
+        reachability.probe = { probes += 1; return answers }
+        reachability.interval = .milliseconds(20)
+        await reachability.check()
+        XCTAssertTrue(reachability.isOffline)
+
+        answers = true
+        for _ in 0..<100 where reachability.isOffline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(reachability.isOffline, "the probe while offline brings it back")
+
+        let after = probes
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(probes, after, "no probing while online")
+    }
+
+    // MARK: Home offline
+
+    func testOfflineHomeLeadsWithWhatTheDownloadsCanPlay() async {
+        let film = item("finch", lastPlayed: "2026-11-29T20:00:00Z", position: 2400)
+        let watched = episode("silo-3", series: "silo", 3, played: true, lastPlayed: "2026-11-28T20:00:00Z")
+        let next = episode("silo-4", series: "silo", 4)
+        let later = episode("silo-5", series: "silo", 5)
+        let unstarted = [episode("dark-1", series: "dark", 1), episode("dark-2", series: "dark", 2)]
+        let offline = OfflineHome(downloads: [later, film, watched, next] + unstarted)
+        XCTAssertEqual(offline.continueWatching.map(\.id), ["finch"])
+        XCTAssertEqual(offline.nextUp.map(\.id), ["silo-4"], "the next episode of a series being watched, not one never started")
+
+        service.latestItems = [item("dune")]
+        let home = HomeModel(service: service, offline: { offline })
+        await home.load()
+        XCTAssertEqual(home.hero?.id, "finch")
+        XCTAssertEqual(home.hero?.resumePositionSeconds, 2400, "Resume from 40 minutes")
+        let rows = home.visibleRows.map(\.id)
+        XCTAssertFalse(rows.contains(HomeModel.continueID), "nothing left in it after the hero")
+        XCTAssertEqual(Array(rows.prefix(2)), [HomeModel.nextUpID, HomeModel.latestID], "downloads first, then the saved rows")
+    }
+
+    func testARowNeverLoadedIsLeftOutOffline() async {
+        service.errors = ["items"]
+        service.failure = { _ in OfflineError.notSaved }
+        service.latestItems = [item("dune")]
+        let home = HomeModel(service: service, offline: { OfflineHome(downloads: []) })
+        await home.load()
+        XCTAssertEqual(home.visibleRows.map(\.id), [HomeModel.latestID], "no error rows")
+    }
+
+    func episode(_ id: String, series: String, _ number: Int, played: Bool = false, lastPlayed: String? = nil) -> BaseItem {
+        var episode = item(id, type: .episode)
+        episode.seriesId = series
+        episode.parentIndexNumber = 1
+        episode.indexNumber = number
+        if played || lastPlayed != nil { episode.userData = UserItemData(played: played, lastPlayedDate: lastPlayed) }
+        return episode
+    }
+}

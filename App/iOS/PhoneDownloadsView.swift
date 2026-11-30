@@ -30,7 +30,7 @@ struct DownloadControl: View {
                     .accessibilityLabel(label)
             }
         }
-        .disabled(record == nil && !downloads.isOnline)
+        .disabled(record == nil && (!downloads.isOnline || model.reachability.isOffline))
         .confirmationDialog(item.displayName, isPresented: $confirming, titleVisibility: .visible) {
             if record?.isDone == true {
                 Button("Delete Download", role: .destructive) { downloads.delete(item.id) }
@@ -319,30 +319,28 @@ struct DownloadPoster: View {
     }
 }
 
-/// Home with no connection: say so, and offer the downloads.
+/// Home while the server can't be reached: what the page is showing, and Try again.
 struct PhoneOfflineNote: View {
     let server: String
-    let onGoToDownloads: () -> Void
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "wifi.slash").font(.system(size: 44)).foregroundStyle(BrowserStyle.line)
-            Text("You're offline").scaledFont(size: 20, weight: .semibold)
-            Text("Can't reach \(server). Your downloads are ready to watch.")
-                .scaledFont(size: 15).foregroundStyle(BrowserStyle.dim)
-            Button(action: onGoToDownloads) {
-                Text("Go to Downloads").scaledFont(size: 16, weight: .semibold).foregroundStyle(BrowserStyle.ground)
-                    .padding(.horizontal, 28).frame(minHeight: 48).background(BrowserStyle.accent, in: Capsule())
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wifi.slash").foregroundStyle(BrowserStyle.dim).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("You're offline").scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text)
+                Text("Can't reach \(server). Showing what this iPhone last loaded; downloads play as usual.")
+                    .scaledFont(size: 13).foregroundStyle(BrowserStyle.dim)
+                Button(action: onRetry) {
+                    Text("Try again").scaledFont(size: 15).foregroundStyle(BrowserStyle.text)
+                        .padding(.horizontal, 18).frame(minHeight: 44).overlay(Capsule().stroke(BrowserStyle.line))
+                }
+                .padding(.top, 4)
             }
-            Button(action: onRetry) {
-                Text("Try again").scaledFont(size: 15).foregroundStyle(BrowserStyle.text)
-                    .padding(.horizontal, 22).frame(minHeight: 44).overlay(Capsule().stroke(BrowserStyle.line))
-            }
+            Spacer(minLength: 0)
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 44)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 120)
+        .padding(14)
+        .background(BrowserStyle.raised, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, PhoneStyle.side)
     }
 }

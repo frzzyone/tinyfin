@@ -80,6 +80,15 @@ final class HomeModelTests: XCTestCase {
         XCTAssertEqual(model.rows.first { $0.id == "continue" }?.items.map(\.id), ["sam"])
     }
 
+    /// Jellyfin's Latest can list a series twice; a repeated card draws blank.
+    func testARowShowsEachTitleOnce() async {
+        service.resume = [item("troy", position: 100)]
+        service.latestItems = [item("silo", type: .series), item("silo", type: .series), item("heat")]
+        let model = makeModel()
+        await model.load()
+        XCTAssertEqual(model.rows.first { $0.id == HomeModel.latestID }?.items.map(\.id), ["silo", "heat"])
+    }
+
     func testHeroFallsBackToNextUpThenLatest() async {
         service.nextUpItems = [item("e4", type: .episode)]
         var model = makeModel()

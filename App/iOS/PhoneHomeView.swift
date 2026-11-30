@@ -10,7 +10,6 @@ struct PhoneHomeView: View {
     /// The library tabs failed to load: say so here, since there is no tab to show it in.
     var librariesError: String?
     var onRetryLibraries: () -> Void = {}
-    var onGoToDownloads: () -> Void = {}
     let onPlay: (BaseItem, Bool) -> Void
     @State private var surpriseError: String?
     @State private var showAcknowledgements = false
@@ -19,19 +18,16 @@ struct PhoneHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
-                if !model.downloads.isOnline && home.hero == nil {
-                    // Nothing below could load: just the way to what can play.
-                    PhoneOfflineNote(server: session.server.name, onGoToDownloads: onGoToDownloads) {
-                        Task { await home.load(); onRetryLibraries() }
-                    }
-                } else {
-                    content
+                if model.reachability.isOffline {
+                    PhoneOfflineNote(server: session.server.name) { Task { await model.reachability.check() } }
                 }
+                content
             }
             .padding(.bottom, 24)
         }
         .background(BrowserStyle.ground)
         .refreshable {
+            await model.reachability.check()
             await home.load()
             await model.downloads.sync()
         }

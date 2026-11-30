@@ -49,12 +49,12 @@ struct PhoneLibraryView: View {
         .scrollDismissesKeyboard(.immediately)
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            guard grid == nil, let client = model.client else { return }
-            let grid = LibraryGridModel(parentId: parentId, filter: parentId == nil ? .az : .unwatched) { try await client.items($0) }
+            guard grid == nil, let service = model.library else { return }
+            let grid = LibraryGridModel(parentId: parentId, filter: parentId == nil ? .az : .unwatched) { try await service.items($0) }
             self.grid = grid
-            let discovery = library.map { HomeModel(service: client, library: $0) }
+            let discovery = library.map { HomeModel(service: service, library: $0) }
             self.discovery = discovery
-            async let genreList = (try? client.genres(libraryId: parentId)) ?? []
+            async let genreList = (try? service.genres(libraryId: parentId)) ?? []
             async let rows: Void = discovery?.load() ?? ()
             if searchTerm.isEmpty { await grid.loadMore() } else { await grid.apply(searchTerm: searchTerm) }
             genres = await genreList
@@ -127,7 +127,11 @@ struct PhoneGrid: View {
 /// Search across every library, as you type.
 struct PhoneSearchView: View {
     let onPlay: (BaseItem, Bool) -> Void
+    #if DEBUG
+    @State private var text = ProcessInfo.processInfo.environment["TJ_BROWSER_SEARCH"] ?? ""   // screenshot hook
+    #else
     @State private var text = ""
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

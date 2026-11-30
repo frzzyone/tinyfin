@@ -164,7 +164,9 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
   (add `TJ_AUTOSTOP=10` so the player closes properly and the server stops transcoding), and
   `xcrun simctl io … screenshot` captures it (`xcrun simctl ui … content_size accessibility-extra-extra-extra-large` for Dynamic Type). Display matching and HDMI audio only exist on a real
   Apple TV. The iPhone simulator takes the same `SIMCTL_CHILD_` hooks (`TJ_SERVER` with `TJ_USER` signs in with an empty password, as on the demo server), plus
-  `TJ_PHONE_MENU=Quality|Subtitles` and `TJ_AUTOSTOP` in the player, and `TJ_DOWNLOAD=<title>`
+  `TJ_PHONE_MENU=Quality|Subtitles` and `TJ_AUTOSTOP` in the player, `TJ_BROWSER_QUICKLOOK=<title>`
+  (with `TJ_PHONE_OPEN=series` it opens the series' page, with `TJ_AUTOPLAY` it plays the title),
+  `TJ_BROWSER_SEARCH` with `TJ_BROWSER_TAB=Search`, and `TJ_DOWNLOAD=<title>`
   downloads a film or episode (the app container's `Library/Application Support/Downloads` holds
   them; on the demo server Downloads for you starts fetching too, so uninstall when done).
 - `Picture bars: x% top, y% bottom` is the letterbox detector finding black bars inside the frames;

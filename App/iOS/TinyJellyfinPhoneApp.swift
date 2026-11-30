@@ -40,7 +40,10 @@ struct TinyJellyfinPhoneApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
-                    case .active: Task { await model.downloads.sync() }
+                    case .active: Task {
+                        await model.reachability.check()
+                        await model.downloads.sync()
+                    }
                     case .background: DownloadManager.shared.scheduleRefresh()
                     default: break
                     }

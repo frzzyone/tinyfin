@@ -12,9 +12,13 @@ shows `PhoneOfflineNote` and the tabs jump to Downloads. With the network up and
 reach, every request waits out `JellyfinClient`'s 30 s timeout and fails with
 `JellyfinError.network`, and Home makes about ten of them at once.
 
-Artwork already survives: `AsyncImage` uses `URLCache.shared` (256 MB on disk since 1.3.1), and
-Jellyfin sends tagged images as immutable for a year, so a poster the phone has drawn is answered
-from the cache without the network, as long as the URL (size included) is the same.
+Artwork is in `URLCache.shared` (256 MB on disk since 1.3.1), and Jellyfin sends tagged images as
+immutable for a year. That turned out not to be enough: on iOS 27, `AsyncImage` still asks the
+server about a cached image (the log says `cache_hit=true`, then the connection is refused), so
+offline every poster was lost. `Artwork` now loads with `.returnCacheDataElseLoad`, which is safe
+because every artwork URL carries the image's tag. Jellyfin answers `Vary: Accept`, so images
+cached by `AsyncImage` (a different `Accept`) don't match: each poster needs one online viewing
+after the update before it shows offline.
 
 Downloads keep their own copy of each item with the phone's positions (`DownloadRecord.item.userData`,
 updated by `Downloads.played`).
@@ -42,8 +46,8 @@ served from the cache (it throws offline); image URLs pass straight through.
 iPhone's pages ask it instead of `model.client`. Shared views take it through `model.library`, which
 on the Mac and Apple TV is the client itself.
 
-Files live in `Library/Caches/Library/<server id>-<user id>/`, one per key, named by its SHA-256
-(CryptoKit, part of the SDK). iOS may purge Caches under pressure; that only loses offline pages,
+Files live in `Library/Caches/OfflineLibrary/<SHA-256 of server URL and user id>/`, one per key,
+named by its SHA-256 (CryptoKit, part of the SDK). iOS may purge Caches under pressure; that only loses offline pages,
 never downloads. Sign-out deletes the folder.
 
 Alternatives: `URLCache` for the API too (Jellyfin's API answers carry no cache headers, so every
@@ -72,7 +76,9 @@ read `ServerReachability.isOffline` instead.
 - Continue watching: films and episodes with a position and not played, latest played first.
 - Next up: per series, the lowest season/episode that isn't played, among the downloaded episodes of
   a series with at least one played or started episode, latest played first.
-`HomeModel` gets them as extra leading rows (and the hero) when offline; the saved rows follow.
+`HomeModel` fills its Continue watching and Next up rows (and the hero) with them when offline;
+the saved rows follow. A row never loaded is left out offline rather than shown as an error, so a
+page never opened says Not available offline once (its grid).
 Cached items that are also downloaded show the record's `userData`, so positions watched offline
 are right.
 

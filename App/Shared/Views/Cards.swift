@@ -6,6 +6,7 @@ struct Artwork: View {
     let url: URL?
     let title: String
     let toneID: String
+    @State private var image: Image?
 
     var body: some View {
         // The colour is flexible, so the frame decides the size and the image fills it; an image
@@ -19,15 +20,20 @@ struct Artwork: View {
                     .padding(10)
             }
             .overlay {
-                if let url {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        }
-                    }
-                }
+                image?.resizable().scaledToFill()
             }
             .clipped()
+            // Not AsyncImage: iOS asks the server again even for a saved image, so offline the
+            // poster was lost. An artwork URL carries the image's tag, so a saved copy is never stale.
+            .task(id: url) {
+                image = nil
+                guard let url, let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)) else { return }
+                #if os(macOS)
+                image = NSImage(data: data).map(Image.init(nsImage:))
+                #else
+                image = UIImage(data: data).map(Image.init(uiImage:))
+                #endif
+            }
     }
 }
 
@@ -76,6 +82,15 @@ struct ItemCard: View {
         return CGSize(width: width, height: width * base.height / base.width)
     }
 
+    /// Offline on the iPhone, a title that can't play here.
+    private var notDownloaded: Bool {
+        #if os(iOS)
+        model.isNotDownloadedOffline(item)
+        #else
+        false
+        #endif
+    }
+
     private var fraction: Double? {
         guard let pct = item.userData?.playedPercentage, pct > 0, item.userData?.played != true else { return nil }
         return pct / 100
@@ -103,6 +118,8 @@ struct ItemCard: View {
                             .accessibilityLabel("Watched")
                     }
                 }
+                // A shade rather than opacity, which would let the placeholder's title show through.
+                .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
                 .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
                 .overlay {
                     if selected {
@@ -124,7 +141,7 @@ struct ItemCard: View {
                 .foregroundStyle(BrowserStyle.text)
                 .lineLimit(typeSize >= .xxLarge ? 2 : 1)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            Text(detail)
+            Text(notDownloaded ? "Not downloaded" : detail)
                 .scaledFont(size: BrowserStyle.cardDetailSize)
                 .foregroundStyle(BrowserStyle.muted)
                 .lineLimit(1)

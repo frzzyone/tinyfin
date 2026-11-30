@@ -202,6 +202,8 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
     var episodesBySeason: [String: [BaseItem]] = [:]
     var onItems: (ItemQuery) -> [BaseItem] = { _ in [] }
     var errors: Set<String> = []
+    /// What a call named in `errors` throws.
+    var failure: (String) -> Error = { JellyfinError.network("\($0) failed") }
     private(set) var queries: [ItemQuery] = []
 
     func libraries() async throws -> [BaseItem] { libraryList }
@@ -229,7 +231,7 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
     func backdropImageURL(for item: BaseItem, maxWidth: Int) -> URL? { nil }
 
     private func check(_ name: String) throws {
-        if errors.contains(name) { throw JellyfinError.network("\(name) failed") }
+        if errors.contains(name) { throw failure(name) }
     }
 }
 

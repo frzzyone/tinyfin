@@ -35,8 +35,8 @@ struct SeriesView: View {
         #endif
         .navigationTitle(series.displayName)
         .task {
-            guard seasons == nil, let client = model.client else { return }
-            let loader = Loader { try await client.seasons(seriesId: series.id) }
+            guard seasons == nil, let library = model.library else { return }
+            let loader = Loader { try await library.seasons(seriesId: series.id) }
             seasons = loader
             await loader.load()
         }
@@ -82,6 +82,9 @@ struct SeasonView: View {
                                 }
                             }
                             .contentShape(Rectangle())
+                            #if os(iOS)
+                            .opacity(model.isNotDownloadedOffline(episode) ? 0.4 : 1)
+                            #endif
                         }
                         .buttonStyle(.plain)
                         #if os(iOS)
@@ -101,8 +104,8 @@ struct SeasonView: View {
         #endif
         .navigationTitle([season.seriesName, season.name].compactMap { $0 }.joined(separator: " — "))
         .task {
-            guard episodes == nil, let client = model.client, let seriesId = season.seriesId else { return }
-            let loader = Loader { try await client.episodes(seriesId: seriesId, seasonId: season.id) }
+            guard episodes == nil, let library = model.library, let seriesId = season.seriesId else { return }
+            let loader = Loader { try await library.episodes(seriesId: seriesId, seasonId: season.id) }
             episodes = loader
             await loader.load()
         }

@@ -19,8 +19,7 @@ struct PhoneTabsView: View {
             NavigationStack {
                 if let home {
                     PhoneHomeView(home: home, session: session, librariesError: librariesError,
-                                  onRetryLibraries: { Task { await loadLibraries() } },
-                                  onGoToDownloads: { tab = "downloads" }, onPlay: play)
+                                  onRetryLibraries: { Task { await loadLibraries() } }, onPlay: play)
                 } else {
                     ProgressView()
                 }
@@ -64,33 +63,52 @@ struct PhoneTabsView: View {
             guard now == .idle || now == .ended, was != .idle, let playedID = lastPlayedID else { return }
             Task {
                 await home?.refreshProgress()
-                if let client = model.client, let fresh = try? await client.item(id: playedID) { update(fresh) }
+                if let library = model.library, let fresh = try? await library.item(id: playedID) { update(fresh) }
             }
         }
+        // In or out of offline browsing: every page follows; back online, the downloads catch up.
+        .onChange(of: model.reachability.isOffline) { _, offline in
+            Task {
+                async let libs: Void = loadLibraries()
+                await home?.load()
+                await libs
+                if !offline { await model.downloads.sync() }
+            }
+        }
+        .onChange(of: model.downloads.isOnline) { Task { await model.reachability.check() } }
+        .onChange(of: model.downloads.waitingForWiFi) { Task { await model.reachability.check() } }
         .task {
-            guard home == nil, let client = model.client else { return }
-            let home = HomeModel(service: client)
+            guard home == nil, let library = model.library else { return }
+            // Before Home loads, so an unreachable server costs one short check rather than a
+            // timeout per row.
+            await model.reachability.check()
+            let home = HomeModel(service: library) { [model] in model.offlineHome }
             self.home = home
             async let libs: Void = loadLibraries()
             await home.load()
             await libs
-            // Opened with no connection: straight to what can play.
-            if !model.downloads.isOnline && home.hero == nil { tab = "downloads" }
             #if DEBUG
             // Screenshot hooks (simctl launch with SIMCTL_CHILD_…): TJ_BROWSER_TAB=<library name>|Search,
-            // TJ_BROWSER_QUICKLOOK=hero.
+            // TJ_BROWSER_QUICKLOOK=hero|<title> (TJ_PHONE_OPEN=series then opens a series' page; with
+            // TJ_AUTOPLAY the title plays instead).
             let env = ProcessInfo.processInfo.environment
             if let name = env["TJ_BROWSER_TAB"] { tab = libraries.first { $0.displayName == name }?.id ?? name.lowercased() }
             if env["TJ_BROWSER_QUICKLOOK"] == "hero", let hero = home.hero { browser.openQuickLook(hero, in: [hero]) }
-            if env["TJ_AUTOPLAY"] != nil, let hero = home.hero { play(hero, resume: true) }
+            else if let title = env["TJ_BROWSER_QUICKLOOK"] {
+                var query = ItemQuery(limit: 1)
+                query.searchTerm = title
+                if let found = try? await library.items(query).items.first {
+                    if env["TJ_AUTOPLAY"] != nil { play(found, resume: true) } else { browser.openQuickLook(found, in: [found]) }
+                }
+            } else if env["TJ_AUTOPLAY"] != nil, let hero = home.hero { play(hero, resume: true) }
             #endif
         }
     }
 
     private func loadLibraries() async {
-        guard let client = model.client else { return }
+        guard let library = model.library else { return }
         do {
-            libraries = try await client.libraries()
+            libraries = try await library.libraries()
             librariesError = nil
         } catch {
             librariesError = describe(error)

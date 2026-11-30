@@ -13,6 +13,7 @@ struct PhoneDetailSheet: View {
     @State private var details: BaseItem?
     @State private var marking = false
     @State private var markError: String?
+    @State private var path: [BaseItem] = []
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var shown: BaseItem {
@@ -22,12 +23,15 @@ struct PhoneDetailSheet: View {
     }
     private var inProgress: Bool { shown.resumePositionSeconds != nil }
     private var playable: Bool { shown.type?.isPlayable ?? false }
+    private var offline: Bool { model.reachability.isOffline || !model.downloads.isOnline }
     /// Offline, only a download can play.
-    private var canPlay: Bool { model.downloads.isOnline || model.downloads.record(shown.id)?.isDone == true }
+    private var canPlay: Bool { !offline || model.downloads.record(shown.id)?.isDone == true }
+    /// Offline, a title that isn't on the phone offers nothing to do.
+    private var onPhone: Bool { model.downloads.record(shown.id) != nil }
     private var watched: Bool { shown.userData?.played == true }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header
@@ -72,8 +76,11 @@ struct PhoneDetailSheet: View {
         .task(id: item.id) {
             details = nil
             markError = nil
-            guard let client = model.client else { return }
-            details = try? await client.item(id: item.id)
+            guard let library = model.library else { return }
+            details = try? await library.item(id: item.id)
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["TJ_PHONE_OPEN"] == "series", shown.type == .series { path = [shown] }
+            #endif
         }
     }
 
@@ -129,12 +136,14 @@ struct PhoneDetailSheet: View {
             }
             (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
                 if inProgress && canPlay { wide("Start over") { onPlay(shown, false) } }
-                wide(watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
-                    .disabled(marking || !model.downloads.isOnline)
-                // Beside Mark watched, or on its own line when Start over is there too.
-                if !inProgress { DownloadControl(item: shown) }
+                if !offline || onPhone {
+                    wide(watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
+                        .disabled(marking || offline)
+                    // Beside Mark watched, or on its own line when Start over is there too.
+                    if !inProgress { DownloadControl(item: shown) }
+                }
             }
-            if inProgress { DownloadControl(item: shown) }
+            if inProgress && (!offline || onPhone) { DownloadControl(item: shown) }
         } else {
             NavigationLink(value: shown) {
                 Label("Open series", systemImage: "chevron.right")

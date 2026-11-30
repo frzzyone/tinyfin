@@ -17,6 +17,8 @@ final class AppModel {
     let player: PlaybackController
     #if os(iOS)
     let downloads = Downloads(store: DownloadStore(), server: { nil }, probe: MediaFileInfo.read)
+    let reachability = ServerReachability()
+    @ObservationIgnored private var cache: (client: JellyfinClient, library: CachedLibrary)?
     #endif
 
     init() {
@@ -53,10 +55,47 @@ final class AppModel {
         downloads.server = { [weak self] in
             self?.session.client.map { JellyfinDownloadServer(client: $0, capabilities: capabilities) }
         }
+        reachability.probe = { [weak self] in
+            // Signed out, there is no server to be offline from.
+            guard let client = self?.client else { return true }
+            return await ServerReachability.answers(client)
+        }
         #endif
     }
 
     var client: JellyfinClient? { session.client }
+
+    /// What the browsing pages load through. On the iPhone, saved on the phone to browse offline
+    /// (`CachedLibrary`); on the Mac and Apple TV, the server itself.
+    var library: LibraryService? {
+        #if os(iOS)
+        guard let client, let userId = client.userId else { return nil }
+        if let cache, cache.client === client { return cache.library }
+        let library = CachedLibrary(base: client, folder: CachedLibrary.folder(server: client.baseURL, userId: userId),
+                                    reachability: reachability) { [downloads] in
+            downloads.records.filter(\.isDone).map(\.item)
+        }
+        cache = (client, library)
+        return library
+        #else
+        client
+        #endif
+    }
+
+    #if os(iOS)
+    /// Offline, a film or episode that isn't on the phone, or a series with none of its episodes
+    /// on it: cards dim it as Not downloaded.
+    func isNotDownloadedOffline(_ item: BaseItem) -> Bool {
+        guard reachability.isOffline || !downloads.isOnline else { return false }
+        if item.type == .series { return !downloads.records.contains { $0.isDone && $0.item.seriesId == item.id } }
+        return item.type?.isPlayable == true && downloads.record(item.id)?.isDone != true
+    }
+
+    /// Offline, Home leads with what the downloads can play.
+    var offlineHome: OfflineHome? {
+        reachability.isOffline ? OfflineHome(downloads: downloads.records.filter(\.isDone).map(\.item)) : nil
+    }
+    #endif
 
     /// What the server's device list shows for this machine.
     private static var deviceName: String {
@@ -81,10 +120,11 @@ final class AppModel {
         player.start(item: item, resume: resume, service: JellyfinPlaybackService(client: client))
     }
 
-    /// Signs out; on the iPhone, downloads go too, after what was watched is sent.
+    /// Signs out; on the iPhone, downloads and saved pages go too, after what was watched is sent.
     func signOut() async {
         #if os(iOS)
         await downloads.signOut()
+        CachedLibrary.clear()
         #endif
         await session.signOut()
     }
