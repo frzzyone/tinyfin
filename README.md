@@ -26,7 +26,7 @@ Tinyfin is an independent app, not an official Jellyfin product.
 ## Download
 
 - **Mac:** the notarised `Tinyfin-<version>.dmg` from
-  [Releases](https://github.com/frzzyone/tiny-jellyfin-client/releases). Open it and drag Tinyfin to
+  [Releases](https://github.com/frzzyone/tinyfin/releases). Open it and drag Tinyfin to
   Applications. There are no automatic updates; new versions appear on that page.
 - **iPhone and Apple TV:** [Tinyfin Player on the App Store](https://apps.apple.com/app/id6822798528), free.
 

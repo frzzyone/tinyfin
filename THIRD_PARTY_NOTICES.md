@@ -1,7 +1,7 @@
 # Third-party notices
 
 Tinyfin is an independent Jellyfin client, not an official Jellyfin product. Its source, including
-everything below, is at https://github.com/frzzyone/tiny-jellyfin-client.
+everything below, is at https://github.com/frzzyone/tinyfin.
 
 ## FFmpeg
 

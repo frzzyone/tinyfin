@@ -22,4 +22,4 @@ On your device:
 
 Tinyfin is an independent app, not an official Jellyfin product.
 
-Questions: [open an issue](https://github.com/frzzyone/tiny-jellyfin-client/issues).
+Questions: [open an issue](https://github.com/frzzyone/tinyfin/issues).
