@@ -766,27 +766,32 @@ final class PlaybackController {
         }
     }
 
+    /// Every assignment is guarded: Swift before 6.2 (Xcode 16, on CI) notifies observers of an
+    /// unchanged value too, which redrew a paused player ten times a second.
     private func refresh() {
         let spinning = status == .loading || status == .buffering
         if spinning {
             let since = spinnerSince ?? Date()
             spinnerSince = since
             if Date().timeIntervalSince(since) > 5 {
-                diagnostics = engine?.debugSummary ?? loadingDetail
+                let detail = engine?.debugSummary ?? loadingDetail
+                if diagnostics != detail { diagnostics = detail }
             }
         } else {
             spinnerSince = nil
-            diagnostics = nil
+            if diagnostics != nil { diagnostics = nil }
         }
         guard let engine else { return }
         if status == .playing || status == .buffering || status == .paused {
-            currentTime = engine.currentTime
+            let time = engine.currentTime
+            if currentTime != time { currentTime = time }
             if currentTime > 0 { lastKnownPosition = currentTime }
         }
-        if let d = engine.duration, d > 0 { duration = d }
+        if let d = engine.duration, d > 0, duration != d { duration = d }
         // Transcoded streams learn their picture size from the first keyframe, after open.
         if videoSize == nil, let size = engine.videoSize, size.width > 0, size.height > 0 { videoSize = size }
-        subtitleText = engine.subtitleText(at: currentTime)
+        let text = engine.subtitleText(at: currentTime)
+        if subtitleText != text { subtitleText = text }
         let bitmap = drawnPictureFile?.bitmap(at: currentTime) ?? engine.subtitleBitmap(at: currentTime)
         if bitmap?.start != subtitleBitmap?.start || bitmap?.end != subtitleBitmap?.end { subtitleBitmap = bitmap }
         // Burned-in subtitles are the server's pixels; there is nothing of ours to place.
