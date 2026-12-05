@@ -27,3 +27,4 @@
 ## Workflow follow-up
 
 - Archive with `/opsx:archive series-page` after the manual checklist is run.
+- Release notes (Mac 1.5.0 on GitHub, TestFlight 27): also list the fix from 3845a24, Home rows show each title once. Mac 1.4.0 drew a blank card in Recently added when Jellyfin's Latest listed a series twice, and the iPhone 1.4.0 and Apple TV 1.3.0 builds have the same bug.
