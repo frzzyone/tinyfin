@@ -41,6 +41,10 @@ struct EpisodeList: View {
             }
             .task(id: series.scrollTarget) {
                 guard !scrolled, let target = series.scrollTarget else { return }
+                #if DEBUG
+                // Screenshot hook: TJ_SERIES_TOP=1 stays at the top of the page.
+                if ProcessInfo.processInfo.environment["TJ_SERIES_TOP"] != nil { return }
+                #endif
                 scrolled = true
                 // A quarter down: the episode before it stays in sight, clear of the title bar.
                 proxy.scrollTo(target, anchor: UnitPoint(x: 0, y: 0.25))
@@ -51,8 +55,8 @@ struct EpisodeList: View {
     }
 }
 
-/// An episode: its still with progress and a play button, "4 · Title", runtime or time left, two
-/// lines of overview and a watched check. The row opens the episode's details; the still's button
+/// An episode: its still with progress, a watched check and a play button, "4 · Title", runtime or
+/// time left, and two lines of overview. The row opens the episode's details; the still's button
 /// plays it. On the iPhone, the download control sits beside it and offline it dims unless downloaded.
 struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
@@ -85,6 +89,19 @@ struct EpisodeRow: View {
             Artwork(url: model.client?.primaryImageURL(for: episode, maxHeight: 270), title: title, toneID: episode.id)
                 .frame(width: stillWidth, height: stillWidth * 9 / 16)
                 .overlay(alignment: .bottom) { if let fraction { ProgressLine(fraction: fraction) } }
+                // On the still's corner as on posters: beside the title it looked like the
+                // download control's Downloaded check.
+                .overlay(alignment: .topTrailing) {
+                    if episode.userData?.played == true {
+                        Image(systemName: "checkmark")
+                            .scaledFont(size: 10, weight: .heavy)
+                            .foregroundStyle(BrowserStyle.ground)
+                            .frame(width: 20, height: 20)
+                            .background(BrowserStyle.accent, in: Circle())
+                            .padding(6)
+                            .accessibilityLabel("Watched")
+                    }
+                }
                 .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
                 .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
                 .overlay {
@@ -102,14 +119,7 @@ struct EpisodeRow: View {
                 }
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(title).scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text).lineLimit(2)
-                        Spacer(minLength: 4)
-                        if episode.userData?.played == true {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(BrowserStyle.accent)
-                                .accessibilityLabel("Watched")
-                        }
-                    }
+                    Text(title).scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text).lineLimit(2)
                     let line = notDownloaded ? "Not downloaded" : detail
                     if !line.isEmpty { Text(line).scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted) }
                     if let overview = episode.overview, !overview.isEmpty {
@@ -118,13 +128,15 @@ struct EpisodeRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
+                // The text fades; the still has a shade instead, as fading it would show the
+                // placeholder's title through the picture.
+                .opacity(notDownloaded ? 0.6 : 1)
             }
             .buttonStyle(.plain)
             #if os(iOS)
             DownloadControl(item: episode, style: .icon)
             #endif
         }
-        .opacity(notDownloaded ? 0.6 : 1)
     }
 
     private var detail: String {

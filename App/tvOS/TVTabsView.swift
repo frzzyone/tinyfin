@@ -170,9 +170,10 @@ struct TVShelf: View {
                     ForEach(items) { item in TVCard(item: item, shape: shape, inSeries: inSeries, overviewLines: overviewLines) }
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, TVStyle.side)
                 .padding(.vertical, 30) // room for the lift
             }
+            // Margins rather than padding, so a card scrolled to lines up with the side margin.
+            .contentMargins(.horizontal, TVStyle.side, for: .scrollContent)
             .scrollPosition(id: $position, anchor: .leading)
             .scrollClipDisabled()
             .onChange(of: scrollTo, initial: true) { _, target in if let target { position = target } }

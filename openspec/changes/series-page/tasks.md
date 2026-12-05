@@ -14,15 +14,15 @@
 
 ## 4. iPhone
 
-- [ ] 4.1 `PhoneDetailSheet`: pull the scroll content into `PhoneDetailContent(item:)`; for a series show Resume/Play SxEy, Mark watched, pills and `EpisodeList` after the overview, with no Open series; an episode pushes `PhoneDetailContent` in the sheet's stack (Back returns, the title swipe only on the root); refresh when the player stops and when the episode is popped; built on `model.library`; offline, Resume and the still's play button only for downloaded episodes and no Mark watched; `TJ_PHONE_OPEN=series` opens the first episode; verify in the iPhone simulator against the Docker server: screenshots of the series sheet scrolled to next up, an episode pushed, and offline (server stopped) with a downloaded episode bright with its play button and the rest dimmed with none, and no Mark watched
+- [x] 4.1 `PhoneDetailSheet`: pull the scroll content into `PhoneDetailContent(item:)`; for a series show Resume/Play SxEy, Mark watched, pills and `EpisodeList` after the overview, with no Open series; an episode pushes `PhoneDetailContent` in the sheet's stack (Back returns, the title swipe only on the root); refresh when the player stops and when the episode is popped; built on `model.library`; offline, Resume and the still's play button only for downloaded episodes and no Mark watched; `TJ_PHONE_OPEN=series` opens the first episode; verify in the iPhone simulator against the Docker server: screenshots of the series sheet scrolled to next up, an episode pushed, and offline (server stopped) with a downloaded episode bright with its play button and the rest dimmed with none, and no Mark watched
 
 ## 5. Apple TV
 
-- [ ] 5.1 `TVShelf`/`ItemCard`: 2 lines of overview on series episode cards; focus and scroll on the next-up card; Play/Pause on a focused card plays it (resuming); verify in the Apple TV simulator: a screenshot of a series opened on its next-up episode, and Play/Pause starting the focused episode (`TJ_AUTOSTOP=10`)
+- [x] 5.1 `TVShelf`/`ItemCard`: 2 lines of overview on series episode cards; focus and scroll on the next-up card; Play/Pause on a focused card plays it (resuming); verify in the Apple TV simulator: a screenshot of a series opened on its next-up episode, and Play/Pause starting the focused episode (`TJ_AUTOSTOP=10`) (the simulator's remote buttons can't be pressed from a script: Play/Pause is on the manual checklist)
 
 ## 6. Specs and docs
 
-- [ ] 6.1 Run all macOS app tests (`xcodebuild test … -scheme TinyJellyfin`); README's browsing paragraph describes the series page; `openspec validate series-page --strict`; a `manual-checklist.md` (a long-running show on a real device: opens on next up, pills with Specials last, play from the still, TV Play/Pause on the real remote); commit and push both branches; remove the Docker server and simulator installs afterwards
+- [x] 6.1 Run all macOS app tests (`xcodebuild test … -scheme TinyJellyfin`); README's browsing paragraph describes the series page; `openspec validate series-page --strict`; a `manual-checklist.md` (a long-running show on a real device: opens on next up, pills with Specials last, play from the still, TV Play/Pause on the real remote); commit and push both branches; remove the Docker server and simulator installs afterwards
 
 ## Workflow follow-up
 

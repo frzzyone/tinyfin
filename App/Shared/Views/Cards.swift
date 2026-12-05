@@ -75,7 +75,7 @@ struct ItemCard: View {
 
     private var detail: String {
         guard inSeries else { return ItemLabels.detail(item) }
-        return ItemLabels.timeLeft(item) ?? item.runtimeMinutes.map(ItemLabels.minutes) ?? ""
+        return ItemLabels.timeLeft(item) ?? item.runtimeMinutes.flatMap { $0 > 0 ? ItemLabels.minutes($0) : nil } ?? ""
     }
 
     private var size: CGSize {
