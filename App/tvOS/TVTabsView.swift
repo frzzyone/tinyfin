@@ -153,6 +153,11 @@ struct TVShelf: View {
     let items: [BaseItem]
     let shape: RowShape
     var inSeries = false
+    /// Lines of overview on each card.
+    var overviewLines = 0
+    /// The card to bring into view (a series' next episode), once.
+    var scrollTo: String? = nil
+    @State private var position: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -162,12 +167,15 @@ struct TVShelf: View {
             }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: TVStyle.cardGap) {
-                    ForEach(items) { item in TVCard(item: item, shape: shape, inSeries: inSeries) }
+                    ForEach(items) { item in TVCard(item: item, shape: shape, inSeries: inSeries, overviewLines: overviewLines) }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, TVStyle.side)
                 .padding(.vertical, 30) // room for the lift
             }
+            .scrollPosition(id: $position, anchor: .leading)
             .scrollClipDisabled()
+            .onChange(of: scrollTo, initial: true) { _, target in if let target { position = target } }
             .padding(.top, -30)
         }
     }
@@ -175,16 +183,21 @@ struct TVShelf: View {
 
 /// A title's card; clicking it opens the title's page.
 struct TVCard: View {
+    @Environment(\.tvPlay) private var play
     let item: BaseItem
     let shape: RowShape
     var inSeries = false
+    var overviewLines = 0
 
     var body: some View {
         NavigationLink(value: item) {
             ItemCard(item: item, shape: shape, selected: false,
-                     width: shape == .poster ? TVStyle.posterWidth : TVStyle.stillWidth, inSeries: inSeries)
+                     width: shape == .poster ? TVStyle.posterWidth : TVStyle.stillWidth, inSeries: inSeries,
+                     overviewLines: overviewLines)
         }
         .buttonStyle(TVCardButtonStyle())
+        // On a series' page, Play/Pause plays the focused episode without opening it.
+        .onPlayPauseCommand(perform: inSeries ? { play(item, resume: item.resumePositionSeconds != nil) } : nil)
     }
 }
 

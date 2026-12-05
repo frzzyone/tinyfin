@@ -2,8 +2,8 @@ import Foundation
 import JellyfinKit
 import Observation
 
-/// A series page: its seasons, the episodes of the one picked, and the episode Resume or Play
-/// starts (the server's next up, else the first episode).
+/// A series page: its seasons (Specials last), the episodes of the one picked, and the episode
+/// Resume or Play starts (the server's next up, else the opening season's first unplayed episode).
 @MainActor
 @Observable
 final class SeriesModel {
@@ -13,24 +13,42 @@ final class SeriesModel {
     private(set) var episodes: [BaseItem] = []
     private(set) var nextUp: BaseItem?
     private(set) var error: String?
+    /// The whole series marked watched; and why marking failed.
+    private(set) var watched: Bool
+    private(set) var markError: String?
+    /// The next-up episode while its season is the one shown: the page scrolls to it.
+    var scrollTarget: String? { episodes.contains { $0.id == nextUp?.id } ? nextUp?.id : nil }
     @ObservationIgnored private let service: LibraryService
 
     init(series: BaseItem, service: LibraryService) {
         self.series = series
         self.service = service
+        watched = series.userData?.played == true
     }
 
-    /// Opens on the season of the next episode.
+    /// "Resume S2 E4" or "Play S1 E1".
+    var playLabel: String? {
+        guard let next = nextUp else { return nil }
+        let episode = next.episodeLabel?.replacingOccurrences(of: " · ", with: " ") ?? next.displayName
+        return "\(next.resumePositionSeconds != nil ? "Resume" : "Play") \(episode)"
+    }
+
+    private static func ordered(_ seasons: [BaseItem]) -> [BaseItem] {
+        seasons.filter { $0.indexNumber != 0 } + seasons.filter { $0.indexNumber == 0 }
+    }
+
+    /// Opens on the season of the next episode. Not knowing the next episode (offline, say) still
+    /// shows the seasons.
     func load() async {
         do {
-            async let next = service.nextUp(limit: 1, seriesId: series.id)
-            seasons = try await service.seasons(seriesId: series.id)
-            nextUp = try await next.first
+            async let next = try? service.nextUp(limit: 1, seriesId: series.id)
+            seasons = Self.ordered(try await service.seasons(seriesId: series.id))
+            nextUp = await next?.first
             error = nil
             if let start = seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
                 await select(start)
             }
-            if nextUp == nil { nextUp = episodes.first }
+            if nextUp == nil { nextUp = episodes.first { $0.userData?.played != true } ?? episodes.first }
         } catch {
             self.error = describe(error)
         }
@@ -49,9 +67,21 @@ final class SeriesModel {
         }
     }
 
-    /// An episode played or marked: refresh it, and what Resume points at.
+    /// An episode played or marked: refresh it, the seasons' checks, and what Resume points at.
     func refresh() async {
         if let season { await select(season) }
+        if let fresh = try? await service.seasons(seriesId: series.id) { seasons = Self.ordered(fresh) }
         nextUp = (try? await service.nextUp(limit: 1, seriesId: series.id))?.first ?? nextUp
+    }
+
+    func mark(_ played: Bool) async {
+        do {
+            _ = try await service.markPlayed(series.id, played: played)
+            watched = played
+            markError = nil
+            await refresh()
+        } catch {
+            markError = describe(error)
+        }
     }
 }

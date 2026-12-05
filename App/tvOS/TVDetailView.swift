@@ -81,11 +81,9 @@ struct TVDetailView: View {
     @ViewBuilder
     private var actions: some View {
         if isSeries {
-            if let next = series?.nextUp {
-                let resume = next.resumePositionSeconds != nil
-                Button { play(next, resume: resume) } label: {
-                    Label("\(resume ? "Resume" : "Play") \(next.episodeLabel?.replacingOccurrences(of: " · ", with: " ") ?? "")",
-                          systemImage: "play.fill")
+            if let next = series?.nextUp, let label = series?.playLabel {
+                Button { play(next, resume: next.resumePositionSeconds != nil) } label: {
+                    Label(label, systemImage: "play.fill")
                 }
             }
         } else if shown.type?.isPlayable == true {
@@ -115,7 +113,7 @@ struct TVDetailView: View {
             }
             .scrollClipDisabled()
             TVShelf(title: "", items: series.episodes, shape: .still,
-                    inSeries: true)
+                    inSeries: true, overviewLines: 2, scrollTo: series.scrollTarget)
         }
     }
 

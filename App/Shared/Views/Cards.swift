@@ -61,6 +61,8 @@ struct ItemCard: View {
     var width: CGFloat? = nil
     /// On a series' own page: the episode's still and "2 · Title" instead of the series'.
     var inSeries = false
+    /// Lines of overview under the text (the TV's episode cards).
+    var overviewLines = 0
     @State private var hovering = false
     /// The reader's text size: a card is a poster's width, so its text stops growing at the
     /// largest standard size and takes a second line instead of breaking words.
@@ -146,6 +148,13 @@ struct ItemCard: View {
                 .foregroundStyle(BrowserStyle.muted)
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            if overviewLines > 0, let overview = item.overview, !overview.isEmpty {
+                Text(overview)
+                    .scaledFont(size: BrowserStyle.cardDetailSize)
+                    .foregroundStyle(BrowserStyle.dim)
+                    .lineLimit(overviewLines, reservesSpace: true)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            }
         }
         .frame(width: size.width, alignment: .leading)
         .contentShape(Rectangle())
@@ -164,12 +173,17 @@ struct Pill: View {
     let on: Bool
     /// Outlined by the arrow keys.
     var keyed = false
+    /// A symbol before the title (a watched season's check).
+    var icon: String? = nil
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).scaledFont(size: 11, weight: .bold) }
+                Text(title)
+            }
                 .scaledFont(size: 13)
                 .foregroundStyle(on ? BrowserStyle.ground : (hovering ? BrowserStyle.text : BrowserStyle.dim))
                 .padding(.horizontal, 13).padding(.vertical, 6)

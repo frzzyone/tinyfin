@@ -133,7 +133,7 @@ played as 5.1/7.1 rather than passed to the receiver; DTS and TrueHD are decoded
 
 The Apple TV app is the `TinyJellyfinTV` scheme. Like the iPhone app it shares the engine and the
 models; its screens are built for the remote: tabs along the top, Home with the hero and shelves,
-title pages with a season strip, library grids, the system search screen, and a full-screen player.
+title pages with season pills and a row of episodes, library grids, the system search screen, and a full-screen player.
 
 - **Signing in:** type the server address once (the iPhone offers its keyboard), then approve the
   code the TV shows in Jellyfin on your phone or the web (profile › Quick Connect). "Use a password
@@ -173,6 +173,13 @@ a genre of the day, the oldest unplayed titles, a decade of the day. Library tab
 the day's rows for that library (the ones Home isn't showing first), then one-click filters, a
 genre strip and the grid; typing anywhere searches. Space opens a quick look with Play, Start
 over and Mark watched; arrows move between rows and titles.
+
+A series opens to one page on every device: Resume S2 E4 (or Play S1 E1), Mark watched and the
+overview, then a pill for each season (Specials last, a check on the ones you've finished) and that
+season's episodes with their stills, progress, time left and a couple of lines of overview. It
+opens on the season you're up to, scrolled to the next episode. Choosing an episode opens its
+details (the quick look on the Mac, inside the same sheet on the iPhone, its page on Apple TV);
+the play button on a still plays it straight away, and on Apple TV so does Play/Pause on the remote.
 
 In the Mac player: click to pause, double-click for full screen, swipe sideways with two fingers on a
 trackpad to scrub. Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,

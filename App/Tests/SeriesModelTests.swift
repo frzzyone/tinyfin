@@ -40,4 +40,54 @@ final class SeriesModelTests: XCTestCase {
         await model.load()
         XCTAssertNotNil(model.error)
     }
+
+    func testSpecialsComeLast() async {
+        var specials = item("s0", type: .season)
+        specials.indexNumber = 0
+        var one = service.seasonList[0]
+        one.indexNumber = 1
+        service.seasonList = [specials, one]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        XCTAssertEqual(model.seasons.map(\.id), ["s1", "s0"])
+        XCTAssertEqual(model.season?.id, "s1", "a show starts on its first season, not its specials")
+    }
+
+    func testWithoutAnswerForNextUpTheSeasonsStillShow() async {
+        service.errors = ["nextUp"]
+        var watched = item("e1", type: .episode)
+        watched.userData = UserItemData(played: true)
+        service.episodesBySeason["s1"] = [watched, item("e2", type: .episode)]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"])
+        XCTAssertEqual(model.nextUp?.id, "e2", "Resume on the first unwatched one")
+    }
+
+    func testScrollsToTheNextEpisodeOnlyInItsSeason() async {
+        var next = item("e2", type: .episode)
+        next.seasonId = "s1"
+        service.nextUpBySeries["show"] = [next]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        XCTAssertEqual(model.scrollTarget, "e2")
+        await model.select(service.seasonList[1])
+        XCTAssertNil(model.scrollTarget)
+    }
+
+    func testPlayLabelNamesTheEpisode() async {
+        var next = item("e3", type: .episode)
+        next.seasonId = "s2"
+        next.parentIndexNumber = 2
+        next.indexNumber = 4
+        next.userData = UserItemData(playbackPositionTicks: 18_000_000_000)
+        service.nextUpBySeries["show"] = [next]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        XCTAssertEqual(model.playLabel, "Resume S2 E4")
+        await model.mark(true)
+        XCTAssertTrue(model.watched)
+        XCTAssertNil(model.markError)
+    }
 }

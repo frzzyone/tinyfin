@@ -26,17 +26,22 @@ struct BrowserView: View {
                     topBar
                     content
                 }
-                if let item = browser.quickLook {
+            }
+            .navigationDestination(for: BaseItem.self) { item in
+                SeriesPage(series: item, onPlay: play)
+                    .background(BrowserStyle.ground)
+            }
+        }
+        // Over the stack, so it shows over a series page too.
+        .overlay {
+            if let item = browser.quickLook {
+                ZStack {
                     Color.black.opacity(0.45).ignoresSafeArea()
                         .onTapGesture { browser.closeQuickLook() }
                     QuickLookView(item: item, onPlay: play, onOpenSeries: open, onUpdate: update,
                                   onClose: { browser.closeQuickLook() })
-                        .transition(.opacity)
                 }
-            }
-            .navigationDestination(for: BaseItem.self) { item in
-                destination(for: item)
-                    .background(BrowserStyle.ground)
+                .transition(.opacity)
             }
         }
         .environment(browser)
@@ -78,6 +83,12 @@ struct BrowserView: View {
                 browser.selection = BrowserSelection(row: String(select[0]), index: index)
             }
             if let text = env["TJ_BROWSER_SEARCH"] { browser.searchText = text }
+            // TJ_BROWSER_SERIES=<title> opens that series' page (before the quick look, which it would close).
+            if let title = env["TJ_BROWSER_SERIES"] {
+                var query = ItemQuery(types: [.series], limit: 1)
+                query.searchTerm = title
+                if let series = try? await client.items(query).items.first { open(series) }
+            }
             if let target = env["TJ_BROWSER_QUICKLOOK"] {
                 if target == "hero", let hero = home.hero { browser.openQuickLook(hero, in: [hero]) }
                 else if let item = try? await client.item(id: target) { browser.openQuickLook(item, in: [item]) }
@@ -207,15 +218,6 @@ struct BrowserView: View {
         }
     }
 
-    @ViewBuilder
-    private func destination(for item: BaseItem) -> some View {
-        switch item.type {
-        case .series?: SeriesView(series: item)
-        case .season?: SeasonView(season: item)
-        default: SeriesView(series: item)
-        }
-    }
-
     // MARK: Actions
 
     private func play(_ item: BaseItem, resume: Bool) {
@@ -225,11 +227,11 @@ struct BrowserView: View {
         openWindow(id: AppModel.playerWindowID)
     }
 
-    /// A series or season opens its list; anything playable plays.
+    /// A series opens its page; anything playable plays.
     private func open(_ item: BaseItem) {
         browser.closeQuickLook()
         switch item.type {
-        case .series?, .season?: path.append(item)
+        case .series?: path.append(item)
         default: play(item, resume: item.resumePositionSeconds != nil)
         }
     }
