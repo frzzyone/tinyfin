@@ -156,7 +156,9 @@ struct RowView: View {
                                 ItemCard(item: item, shape: row.shape, selected: selected)
                                     .id(item.id)
                                     .onTapGesture { browser.click(item, in: row.items, openSeries: onOpen) }
-                                    .onTapGesture(count: 2) { onOpen(item) }
+                                    // Not .onTapGesture(count: 2): beside it, every single click waits out
+                                    // the double-click time. A series' page is already open by the second click.
+                                    .simultaneousGesture(TapGesture(count: 2).onEnded { if item.type != .series { onOpen(item) } })
                                     .cardAccessibility { browser.click(item, in: row.items, openSeries: onOpen) }
                             }
                         }

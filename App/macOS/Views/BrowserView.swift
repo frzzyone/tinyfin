@@ -231,7 +231,7 @@ struct BrowserView: View {
     private func open(_ item: BaseItem) {
         browser.closeQuickLook()
         switch item.type {
-        case .series?: path.append(item)
+        case .series?: if path.last?.id != item.id { path.append(item) }
         default: play(item, resume: item.resumePositionSeconds != nil)
         }
     }
