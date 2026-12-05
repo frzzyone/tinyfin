@@ -16,8 +16,12 @@ final class SeriesModel {
     /// The whole series marked watched; and why marking failed.
     private(set) var watched: Bool
     private(set) var markError: String?
-    /// The next-up episode while its season is the one shown: the page scrolls to it.
-    var scrollTarget: String? { episodes.contains { $0.id == nextUp?.id } ? nextUp?.id : nil }
+    /// The next-up episode while its season is the one shown: the page scrolls to it. Not when it
+    /// is the season's first, so a show not yet started opens at the top, header in view.
+    var scrollTarget: String? {
+        guard let id = nextUp?.id, episodes.first?.id != id, episodes.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
     @ObservationIgnored private let service: LibraryService
 
     init(series: BaseItem, service: LibraryService) {

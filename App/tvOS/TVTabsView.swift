@@ -158,6 +158,7 @@ struct TVShelf: View {
     /// The card to bring into view (a series' next episode), once.
     var scrollTo: String? = nil
     @State private var position: String?
+    @State private var scrolled = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -176,7 +177,12 @@ struct TVShelf: View {
             .contentMargins(.horizontal, TVStyle.side, for: .scrollContent)
             .scrollPosition(id: $position, anchor: .leading)
             .scrollClipDisabled()
-            .onChange(of: scrollTo, initial: true) { _, target in if let target { position = target } }
+            // Once: after playback the next episode changes, and the row mustn't move under the focus.
+            .onChange(of: scrollTo, initial: true) { _, target in
+                guard !scrolled, let target else { return }
+                scrolled = true
+                position = target
+            }
             .padding(.top, -30)
         }
     }

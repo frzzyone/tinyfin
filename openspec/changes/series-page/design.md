@@ -35,7 +35,7 @@ Only the series pages ever show a season item (search asks for movies, series an
 
 1. **Specials last:** seasons with `indexNumber == 0` move after the numbered ones. Jellyfin lists them first, and nobody starts a show with its specials.
 2. **A next-up failure is not a page failure:** `load()` asks for next-up with `try?`. Today one `try` fails the whole page. Offline on the iPhone, `CachedLibrary` throws `notSaved` for a next-up never fetched, which would hide seasons that are saved. Without a next-up, Resume points at the opening season's first unplayed episode, else its first episode. That fallback is fixed at load: picking another season doesn't change what Resume plays (`testWithoutNextUpPlaysTheFirstEpisode`).
-3. **`scrollTarget`:** the id of the next-up episode when it is in the season shown, else nil. Views scroll to it once, on first load, and not after the user picks another season.
+3. **`scrollTarget`:** the id of the next-up episode when it is in the season shown and isn't its first episode (a show not started opens at the top, with the header in view), else nil. Views scroll to it once, on first load, and not after the user picks another season.
 
 Alternative considered: a new model just for the Mac and iPhone. Rejected, because the TV already proves `SeriesModel`'s shape.
 
@@ -47,11 +47,11 @@ Alternative considered: a new model just for the Mac and iPhone. Rejected, becau
   - the TV keeps `TVPill`, because focus styling differs.
 - **`EpisodeRow(episode:onOpen:onPlay:)`:**
   - **Still:** 16:9 `Artwork`, 160 pt wide on iPhone and 240 pt on Mac, with `ProgressLine` along its bottom and a play glyph button over it.
-  - **Text:** "4 · Title", then the runtime or `ItemLabels.timeLeft`, then the overview limited to 2 lines, then the watched check.
+  - **Text:** "4 · Title", then the runtime or `ItemLabels.timeLeft`, then the overview limited to 2 lines. The watched check sits on the still's corner, as on posters: beside the title it looked like the download control's Downloaded check.
   - **iPhone only:** the `DownloadControl` icon beside the row (a button inside a button takes no taps, as today), and the offline dimming overlay from `ItemCard`.
 - **`EpisodeList(model:onOpen:onPlay:)`:**
   - a `LazyVStack` of rows inside the page's `ScrollView`;
-  - `ScrollViewReader.scrollTo(model.scrollTarget, anchor: .top)` once loading has finished.
+  - `ScrollViewReader.scrollTo(model.scrollTarget)` once loading has finished, with the episode a quarter of the way down so the one before it and the title bar stay clear.
 
 Alternative considered: making `ItemCard` grow a row layout. Rejected, because the card is shaped around a poster and is already busy. A separate row is simpler.
 
@@ -72,9 +72,9 @@ Alternative considered: making `ItemCard` grow a row layout. Rejected, because t
   - The `TJ_PHONE_OPEN=series` hook now means "open the first episode of the series sheet", which still exercises the push.
 - **Apple TV:**
   - `TVDetailView` keeps its layout.
-  - `TVShelf` gets `detailLines: Int`. The series shelf passes 2, and `ItemCard` shows that many lines of overview under its two text lines when `inSeries`.
+  - `TVShelf` and `ItemCard` get `overviewLines`. The series shelf passes 2, and the card shows that many lines of overview under its two text lines.
   - The card wraps its `NavigationLink` in `.onPlayPauseCommand { play(item, resume: item.resumePositionSeconds != nil) }`.
-  - Focus on the next-up card uses `.defaultFocus` on the shelf, with `.scrollPosition(id:)` to bring it into view (tvOS 17).
+  - The shelf brings the next-up card into view once with `.scrollPosition(id:)` (tvOS 17), and uses `.contentMargins` instead of padding so the card lines up with the side margin. Focus moving down from the pills lands on the nearest card, which is that one.
 - **Keeping the page current (Mac and iPhone):**
   - The page calls `SeriesModel.refresh()` when the player stops (`model.player.status` back to idle or ended, as `BrowserView` and `PhoneTabsView` already watch for Home), when the Mac's quick look closes, and when the iPhone's pushed episode is popped.
   - Marking an episode in its details is covered by the last two. The TV already refreshes through `task(id: playbackEnded)`.

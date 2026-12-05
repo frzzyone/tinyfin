@@ -36,6 +36,8 @@ What still needs a person and real devices:
 - [ ] iPhone: play an episode from the series sheet to its end (or mark one watched in its pushed
       details and go Back); the row and Resume update without closing the sheet. (Checked on the
       Mac only; the iPhone uses the same refresh.)
+- [ ] iPhone: dragging the season pills sideways scrolls them, and doesn't step the sheet to the
+      neighbouring title.
 - [ ] Apple TV, with the real remote:
       - moving down from the pills lands on the next-up episode;
       - Play/Pause on a focused episode plays it without opening its page.

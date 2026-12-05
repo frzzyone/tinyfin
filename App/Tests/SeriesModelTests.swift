@@ -29,6 +29,7 @@ final class SeriesModelTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.season?.id, "s1")
         XCTAssertEqual(model.nextUp?.id, "e1")
+        XCTAssertNil(model.scrollTarget, "a show not started opens at the top")
         await model.select(service.seasonList[1])
         XCTAssertEqual(model.episodes.map(\.id), ["e3"])
         XCTAssertEqual(model.nextUp?.id, "e1", "picking a season doesn't change what Resume plays")
