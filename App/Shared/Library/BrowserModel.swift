@@ -159,6 +159,11 @@ final class BrowserModel {
         quickLookRow = row
     }
 
+    /// A click on a card: a series opens its page, anything else the quick look.
+    func click(_ item: BaseItem, in row: [BaseItem], openSeries: (BaseItem) -> Void) {
+        if item.type == .series { openSeries(item) } else { openQuickLook(item, in: row) }
+    }
+
     func closeQuickLook() {
         quickLook = nil
         quickLookRow = []

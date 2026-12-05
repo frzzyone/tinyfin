@@ -64,6 +64,7 @@ struct EpisodeRow: View {
     var stillWidth: CGFloat = 160
     let onOpen: () -> Void
     let onPlay: () -> Void
+    @State private var hovering = false
 
     private var notDownloaded: Bool {
         #if os(iOS)
@@ -105,17 +106,35 @@ struct EpisodeRow: View {
                 .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
                 .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
                 .overlay {
+                    if hovering {
+                        RoundedRectangle(cornerRadius: BrowserStyle.corner).stroke(.white.opacity(0.45), lineWidth: 1.5)
+                    }
+                }
+                .overlay {
                     if !notDownloaded {
+                        // The whole still plays, not just the circle.
                         Button(action: onPlay) {
                             Image(systemName: "play.fill")
                                 .scaledFont(size: 14, weight: .bold)
                                 .foregroundStyle(BrowserStyle.text)
                                 .frame(width: 40, height: 40)
-                                .background(.black.opacity(0.55), in: Circle())
+                                .background(.black.opacity(hovering ? 0.8 : 0.55), in: Circle())
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(fraction == nil ? "Play \(episode.displayName)" : "Resume \(episode.displayName)")
                     }
+                }
+                // The cards' hover lift (ItemCard); the iPhone never hovers.
+                .shadow(color: .black.opacity(hovering ? 0.5 : 0), radius: hovering ? 12 : 0, y: hovering ? 6 : 0)
+                .scaleEffect(hovering ? 1.04 : 1)
+                .animation(.easeOut(duration: 0.15), value: hovering)
+                .onPointerHover { over in
+                    hovering = over && !notDownloaded
+                    #if os(macOS)
+                    if over { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    #endif
                 }
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 4) {

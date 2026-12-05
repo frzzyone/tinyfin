@@ -174,12 +174,12 @@ the day's rows for that library (the ones Home isn't showing first), then one-cl
 genre strip and the grid; typing anywhere searches. Space opens a quick look with Play, Start
 over and Mark watched; arrows move between rows and titles.
 
-A series opens to one page on every device: Resume S2 E4 (or Play S1 E1), Mark watched and the
+A series opens to one page on every device (on the Mac a click on its poster goes straight there): Resume S2 E4 (or Play S1 E1), Mark watched and the
 overview, then a pill for each season (Specials last, a check on the ones you've finished) and that
 season's episodes with their stills, progress, time left and a couple of lines of overview. It
 opens on the season you're up to, scrolled to the next episode. Choosing an episode opens its
 details (the quick look on the Mac, inside the same sheet on the iPhone, its page on Apple TV);
-the play button on a still plays it straight away, and on Apple TV so does Play/Pause on the remote.
+clicking a still plays it straight away, and on Apple TV so does Play/Pause on the remote.
 
 In the Mac player: click to pause, double-click for full screen, swipe sideways with two fingers on a
 trackpad to scrub. Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,

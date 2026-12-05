@@ -200,7 +200,7 @@ struct BrowserView: View {
     @ViewBuilder
     private var content: some View {
         if !browser.searchText.isEmpty {
-            LibraryTabView(parentId: nil, title: "Search", searchTerm: browser.searchText)
+            LibraryTabView(parentId: nil, title: "Search", searchTerm: browser.searchText, onOpen: open)
                 .id("search")
         } else {
             switch browser.tab {
@@ -212,7 +212,7 @@ struct BrowserView: View {
                 }
             case .library(let id):
                 let library = libraries?.state.value?.first { $0.id == id }
-                LibraryTabView(parentId: id, title: library?.displayName ?? "Library", searchTerm: "", library: library)
+                LibraryTabView(parentId: id, title: library?.displayName ?? "Library", searchTerm: "", library: library, onOpen: open)
                     .id(id)
             }
         }

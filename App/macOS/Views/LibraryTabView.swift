@@ -11,6 +11,8 @@ struct LibraryTabView: View {
     let searchTerm: String
     /// The library itself, for its discovery rows (none in search results).
     var library: BaseItem?
+    /// Opens a series' page.
+    let onOpen: (BaseItem) -> Void
     @State private var grid: LibraryGridModel?
     @State private var discovery: HomeModel?
     @State private var genres: [NameGuidPair] = []
@@ -31,7 +33,7 @@ struct LibraryTabView: View {
                         if let discovery {
                             VStack(alignment: .leading, spacing: 30) {
                                 ForEach(discovery.visibleRows) { row in
-                                    RowView(row: row, onOpen: { browser.openQuickLook($0, in: row.items) },
+                                    RowView(row: row, onOpen: onOpen,
                                             onGenre: { _ in }, onRetry: { Task { await discovery.load() } })
                                         .id(row.id)
                                 }
@@ -45,8 +47,8 @@ struct LibraryTabView: View {
                                 let selected = browser.selection == BrowserSelection(row: Self.gridID, index: index)
                                 ItemCard(item: item, shape: .poster, selected: selected)
                                     .id(item.id)
-                                    .onTapGesture { browser.openQuickLook(item, in: grid.items) }
-                                    .cardAccessibility { browser.openQuickLook(item, in: grid.items) }
+                                    .onTapGesture { browser.click(item, in: grid.items, openSeries: onOpen) }
+                                    .cardAccessibility { browser.click(item, in: grid.items, openSeries: onOpen) }
                                     .task { await grid.itemAppeared(item) }
                             }
                         }

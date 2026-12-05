@@ -155,9 +155,9 @@ struct RowView: View {
                                 let selected = browser.selection == BrowserSelection(row: row.id, index: index)
                                 ItemCard(item: item, shape: row.shape, selected: selected)
                                     .id(item.id)
-                                    .onTapGesture { browser.openQuickLook(item, in: row.items) }
+                                    .onTapGesture { browser.click(item, in: row.items, openSeries: onOpen) }
                                     .onTapGesture(count: 2) { onOpen(item) }
-                                    .cardAccessibility { browser.openQuickLook(item, in: row.items) }
+                                    .cardAccessibility { browser.click(item, in: row.items, openSeries: onOpen) }
                             }
                         }
                         // Room for the hover lift (4% of a 264 pt still is 5.3 pt a side) and the selection outline.

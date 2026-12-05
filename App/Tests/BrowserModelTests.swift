@@ -121,6 +121,18 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertEqual(applied, [2])
     }
 
+    func testClickingASeriesOpensItsPage() {
+        let model = BrowserModel()
+        let row = [item("film"), item("show", type: .series)]
+        var opened: [String] = []
+        model.click(row[1], in: row) { opened.append($0.id) }
+        XCTAssertEqual(opened, ["show"])
+        XCTAssertNil(model.quickLook, "a series skips the quick look")
+        model.click(row[0], in: row) { opened.append($0.id) }
+        XCTAssertEqual(model.quickLook?.id, "film")
+        XCTAssertEqual(opened, ["show"])
+    }
+
     func testQuickLookStepsAlongItsRow() {
         let model = BrowserModel()
         let row = [item("a"), item("b"), item("c")]
