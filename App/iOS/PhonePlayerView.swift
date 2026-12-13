@@ -14,6 +14,8 @@ struct PhonePlayerView: View {
     @State private var controlsVisible = true
     @State private var lastActivity = Date()
     @State private var scrubbing: Double?
+    /// Let go of the slider and seeking there: the scrub preview is gone.
+    @State private var seeking = false
     @State private var skipFlash: (text: String, leading: Bool)?
     @State private var pip = PictureInPictureController()
     @Environment(\.scenePhase) private var scenePhase
@@ -393,14 +395,16 @@ struct PhonePlayerView: View {
                    in: 0...max(player.duration, 1)) { editing in
                 lastActivity = Date()
                 if !editing, let target = scrubbing {
+                    seeking = true
                     Task {
                         await player.seek(to: target)
                         scrubbing = nil
+                        seeking = false
                     }
                 }
             }
             .tint(BrowserStyle.accent)
-            .scrubPreview(player.previews, at: swipeScrubStart == nil ? scrubbing : nil, duration: player.duration, width: 180)
+            .scrubPreview(player.previews, at: swipeScrubStart == nil && !seeking ? scrubbing : nil, duration: player.duration, width: 180)
             .accessibilityLabel("Position")
             .accessibilityValue(TimeFormat.clock(scrubbing ?? player.currentTime))
             Text("-" + TimeFormat.clock(max(0, player.duration - (scrubbing ?? player.currentTime)))).monospacedDigit()

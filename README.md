@@ -183,8 +183,8 @@ clicking a still plays it straight away, and on Apple TV so does Play/Pause on t
 
 In the Mac player: click to pause, double-click for full screen, swipe sideways with two fingers on a
 trackpad to scrub. While you scrub, on any device, a still of where you're heading shows above the bar,
-when your server has trickplay pictures for the title (Jellyfin 10.9 or later, turned on per library;
-not for downloads). Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,
+when your server has trickplay pictures for the title (Jellyfin 10.9 and later, a setting on each
+library; not for downloads). Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,
 S next subtitle (then off), 0–9 jump to that tenth of the film, Page Up/Down previous/next chapter,
 Tab a menu of the control bar's options. The control bar also has Audio (when there are several
 tracks), Chapters (when the server lists them) and the speed (0.75×–2×). In the browser, Page Up/Down

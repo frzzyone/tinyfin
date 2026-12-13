@@ -421,8 +421,8 @@ final class EngineTests: XCTestCase {
         engine.speed = 1
         await watch(0.6)
         let gaps = SpeedGap.measure(samples)
-        // BACKLOG.md "A speed change stops the sound for about 0.1 s": every run on macOS, from the
-        // synchronizer itself. Expected so CI stays green; a fix shows as an unexpected pass.
+        // BACKLOG.md "A speed change stops the clock for about 0.1 s": every run on macOS, inside
+        // AVFoundation. Expected so CI stays green; a fix shows as an unexpected pass.
         XCTExpectFailure("A speed change stops the clock for about 0.1 s (BACKLOG.md)", options: .nonStrict()) {
             XCTAssertLessThan(gaps.longestStall, 0.05, "\(gaps) \(engine.debugSummary)")
         }

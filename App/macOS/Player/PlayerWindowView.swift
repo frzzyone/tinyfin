@@ -13,6 +13,8 @@ struct PlayerWindowView: View {
     @FocusState private var focused: Bool
     /// The position being scrubbed to (slider or trackpad), shown in place of the clock.
     @State private var scrubbing: Double?
+    /// Let go and seeking there: the clock still shows the target, the scrub preview is gone.
+    @State private var seeking = false
     /// A trackpad stroke in progress, and the seek waiting for the fingers to stay off the pad.
     @State private var trackpadScrub: TrackpadScrub?
     @State private var trackpadSeek: Task<Void, Never>?
@@ -75,7 +77,7 @@ struct PlayerWindowView: View {
                 .padding(24)
                 .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
             }
-            PlayerControls(player: player, pip: pip, scrubbing: $scrubbing, overControls: $overControls,
+            PlayerControls(player: player, pip: pip, scrubbing: $scrubbing, seeking: $seeking, overControls: $overControls,
                            toggleFullScreen: toggleFullScreen)
                 .opacity(controlsVisible ? 1 : 0)
                 .animation(.easeInOut(duration: 0.25), value: controlsVisible)
@@ -158,7 +160,9 @@ struct PlayerWindowView: View {
             trackpadSeek = Task {
                 try? await Task.sleep(for: .seconds(TrackpadScrub.settle))
                 guard !Task.isCancelled else { return }
+                seeking = true
                 await player.seek(to: target)
+                seeking = false
                 if scrubbing == target { scrubbing = nil }
             }
         }
@@ -345,6 +349,7 @@ struct PlayerControls: View {
     @Bindable var player: PlaybackController
     let pip: PictureInPictureController
     @Binding var scrubbing: Double?
+    @Binding var seeking: Bool
     @Binding var overControls: Bool
     var toggleFullScreen: () -> Void = {}
 
@@ -413,13 +418,15 @@ struct PlayerControls: View {
                     Slider(value: Binding(get: { scrubbing ?? player.currentTime }, set: { scrubbing = $0 }),
                            in: 0...max(player.duration, 1)) { editing in
                         if !editing, let target = scrubbing {
+                            seeking = true
                             Task {
                                 await player.seek(to: target)
                                 scrubbing = nil
+                                seeking = false
                             }
                         }
                     }
-                    .scrubPreview(player.previews, at: scrubbing, duration: player.duration, width: 220)
+                    .scrubPreview(player.previews, at: seeking ? nil : scrubbing, duration: player.duration, width: 220)
                     .accessibilityLabel("Position")
                     .accessibilityValue(TimeFormat.clock(scrubbing ?? player.currentTime))
                     Text("-" + TimeFormat.clock(max(0, player.duration - (scrubbing ?? player.currentTime))))

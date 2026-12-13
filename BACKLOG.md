@@ -62,13 +62,16 @@ fails there is a bug, not backlog.
 
 ## Engine
 
-- **A speed change stops the sound for about 0.1 s** (`testSpeedChangeHasNoGap`, every run on macOS,
-  2026-12-13). The clock stops about 6 ms after the change: 105–140 ms going 1×→1.5×, about 85 ms
-  going back (once 35 ms), and about 1 run in 8 for a whole second going up. The same with only the
-  rate set (no re-anchor), with `delaysRateChangeUntilHasSufficientMediaData = false`, and with the
-  time-domain pitch algorithm, so it comes from the synchronizer and the audio renderer. FFWD fixed
-  the same thing by playing its sound through `AVAudioEngine` with a time-pitch unit and making the
-  picture follow it; that would replace our audio path.
+- **A speed change stops the clock for about 0.1 s** (`testSpeedChangeHasNoGap`, macOS, 2026-12-13;
+  the clock, which sound and picture follow, was measured, not the sound itself). Unmodified engine:
+  going 1×→1.5× the clock stops 124–142 ms in every run, and for about a second in 2 of 10 runs;
+  going back to 1× it stops 84–89 ms in about half the runs. It starts about 6 ms after the change.
+  During the stall the synchronizer's rate reads 1.5 on the engine's queue (0 for a moment from
+  another thread, mid-change), audio is fed about 1.9 s ahead, the audio renderer reports enough data,
+  and the engine stays `playing`: nothing of ours stops it. Setting only the rate (no re-anchor),
+  `delaysRateChangeUntilHasSufficientMediaData = false` and the time-domain pitch algorithm gave the
+  same stalls. FFWD fixed the same thing by playing its sound through `AVAudioEngine` with a
+  time-pitch unit and making the picture follow it; that would replace our audio path.
 - **A speed change can freeze the clock** (`testSpeedChangesTheClock`, about 1 run in 3 on macOS,
   red on CI since 2026-10-14). Going from 1.5× back to 1× leaves the clock stopped near 3.3 s of
   the 6 s fixture: first `rate=0` with audio fed only ~0.1 s ahead though 2.5 s is queued, then

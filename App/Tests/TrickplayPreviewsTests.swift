@@ -105,6 +105,15 @@ final class TrickplayPreviewsTests: XCTestCase {
         XCTAssertNil(controller.previews)
     }
 
+    /// Over the target, but never off either end of the bar.
+    func testTheStillSitsOverTheTargetAndStaysOnTheBar() {
+        XCTAssertEqual(ScrubPreview.centre(fraction: 0.5, barWidth: 1000, previewWidth: 200), 500)
+        XCTAssertEqual(ScrubPreview.centre(fraction: 0.02, barWidth: 1000, previewWidth: 200), 100, "the left end")
+        XCTAssertEqual(ScrubPreview.centre(fraction: 1, barWidth: 1000, previewWidth: 200), 900, "the right end")
+        XCTAssertEqual(ScrubPreview.centre(fraction: 0.5, barWidth: 150, previewWidth: 200), 100, "a bar narrower than the still")
+        XCTAssertEqual(ScrubPreview.height(smallTrickplay, width: 200), 100)
+    }
+
     func testADownloadOrATitleWithoutTrickplayHasNoPreviews() async {
         var item = movie()
         item.trickplay = ["src": ["4": smallTrickplay]]
