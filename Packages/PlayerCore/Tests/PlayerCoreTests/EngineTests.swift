@@ -722,8 +722,6 @@ private final class Counter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
     func add() { lock.withLock { count += 1 } }
 }
-#endif
-
 /// The clock's worst behaviour across a run of (wall time, clock) samples.
 enum SpeedGap {
     struct Result: CustomStringConvertible {
@@ -748,3 +746,4 @@ enum SpeedGap {
         return result
     }
 }
+#endif
