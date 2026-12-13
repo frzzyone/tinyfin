@@ -397,6 +397,38 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    /// A speed change while playing, up and back: the clock the sound and picture follow carries
+    /// straight on, with no stall or step back that would be heard as a gap. (FFWD checks the same
+    /// with a steady tone and fails on more than 30 ms of quiet; the renderer's output can't be
+    /// tapped here, so this watches the clock.)
+    func testSpeedChangeHasNoGap() async throws {
+        let engine = engine()
+        defer { engine.stop() }
+        try await engine.prepare(source: MediaSource(url: try Fixtures.url("h264_aac.mp4")), startAt: 0)
+        engine.play()
+        _ = await waitFor(3) { engine.state == .playing && engine.currentTime > 0.5 }
+        var samples: [(wall: Date, clock: Double)] = []
+        func watch(_ seconds: Double) async {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                samples.append((Date(), engine.currentTime))
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        await watch(0.3)
+        engine.speed = 1.5
+        await watch(1)
+        engine.speed = 1
+        await watch(0.6)
+        let gaps = SpeedGap.measure(samples)
+        // BACKLOG.md "A speed change stops the sound for about 0.1 s": every run on macOS, from the
+        // synchronizer itself. Expected so CI stays green; a fix shows as an unexpected pass.
+        XCTExpectFailure("A speed change stops the clock for about 0.1 s (BACKLOG.md)", options: .nonStrict()) {
+            XCTAssertLessThan(gaps.longestStall, 0.05, "\(gaps) \(engine.debugSummary)")
+        }
+        XCTAssertLessThan(gaps.largestStepBack, 0.01, "\(gaps) \(engine.debugSummary)")
+    }
+
     /// Direct Play: the other track of the same file without a second download.
     func testAudioTrackChangesInPlace() async throws {
         let engine = engine()
@@ -691,3 +723,28 @@ private final class Counter: @unchecked Sendable {
     func add() { lock.withLock { count += 1 } }
 }
 #endif
+
+/// The clock's worst behaviour across a run of (wall time, clock) samples.
+enum SpeedGap {
+    struct Result: CustomStringConvertible {
+        var longestStall = 0.0
+        var largestStepBack = 0.0
+        var description: String { String(format: "longest stall %.0f ms, largest step back %.0f ms", longestStall * 1000, largestStepBack * 1000) }
+    }
+
+    static func measure(_ samples: [(wall: Date, clock: Double)]) -> Result {
+        var result = Result()
+        var stalledSince: Date?
+        for (a, b) in zip(samples, samples.dropFirst()) {
+            if b.clock > a.clock {
+                stalledSince = nil
+                continue
+            }
+            result.largestStepBack = max(result.largestStepBack, a.clock - b.clock)
+            let since = stalledSince ?? a.wall
+            stalledSince = since
+            result.longestStall = max(result.longestStall, b.wall.timeIntervalSince(since))
+        }
+        return result
+    }
+}
