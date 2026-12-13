@@ -142,12 +142,13 @@ the user's own downloads SHALL never be deleted by the app except by Smart Downl
 - **THEN** that film is not downloaded for them again, while it stays at the top of Continue watching
 
 ### Requirement: Open without a connection
-Opened with no network, the iPhone app SHALL go to the Downloads tab. Home and the libraries, when
-they cannot load, SHALL offer Go to Downloads.
+Opened with no network, or with the server out of reach, the iPhone app SHALL open on Home, leading
+with what the downloads can play (see iphone-offline-browsing), and SHALL keep the Downloads tab
+ready to play. Home and the libraries SHALL show what the phone last loaded instead of failing.
 
 #### Scenario: Flight mode
 - **WHEN** the user opens the app in flight mode with downloads on the phone
-- **THEN** it opens on Downloads, ready to play
+- **THEN** it opens on Home with Continue watching and Next up from the downloads, ready to play, and the Downloads tab lists them as before
 
 ### Requirement: Signing out removes downloads
 Signing out SHALL delete every download and the progress waiting to be sent, after sending what can
