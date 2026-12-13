@@ -66,6 +66,8 @@ final class PlaybackController {
     private(set) var audioOptions: [AudioOption] = []
     /// Empty when the file has fewer than two (a single "chapter" is no help).
     private(set) var chapters: [ChapterMark] = []
+    /// Pictures to show while scrubbing; nil when the server has none for this title, or for a download.
+    private(set) var previews: TrickplayPreviews?
     private(set) var selectedAudio: Int?
     private(set) var subtitleText: String?
     /// A picture subtitle (PGS, DVD, DVB) the app draws itself during Direct Play.
@@ -152,6 +154,7 @@ final class PlaybackController {
         self.item = item
         speed = 1
         chapters = []
+        previews = nil
         status = .loading
         startUITimer()
         startTask = Task { await begin(item: item, from: resume ? .resume : .beginning, quality: nil) }
@@ -220,6 +223,11 @@ final class PlaybackController {
             unadopted = stream
             try Task.checkCancellation()
             mediaSource = stream.mediaSource
+            if previews?.info != full.trickplay(for: stream.mediaSourceId) {
+                previews = Self.previews(for: full, mediaSourceId: stream.mediaSourceId, service: service)
+                PlayerLog.engine(previews.map { "Scrub previews: \($0.info.width) px, \($0.info.thumbnailCount) pictures every \($0.info.interval) ms" }
+                                 ?? "Scrub previews: none (no trickplay on the server, or a download)")
+            }
             subtitleOptions = Self.subtitleOptions(stream.mediaSource)
             audioOptions = Self.audioOptions(stream.mediaSource)
             // The server's pick for the user's language, which the file's own default may not be.
@@ -286,6 +294,7 @@ final class PlaybackController {
         subtitleTask?.cancel()
         stopEngine(report: true)
         item = nil
+        previews = nil
         pictureFile = nil
         pictureFileMissing = []
         status = .idle
@@ -418,6 +427,14 @@ final class PlaybackController {
             return
         }
         performSwitch(quality: session.quality, burnIn: burnInRequest, audio: index, persistQuality: false)
+    }
+
+    static func previews(for item: BaseItem, mediaSourceId: String, service: PlaybackService) -> TrickplayPreviews? {
+        guard !service.isDownloaded, let info = item.trickplay(for: mediaSourceId) else { return nil }
+        let itemId = item.id
+        return TrickplayPreviews(info: info) { index in
+            try await service.trickplaySheet(itemId: itemId, mediaSourceId: mediaSourceId, width: info.width, index: index)
+        }
     }
 
     static func chapters(_ item: BaseItem) -> [ChapterMark] {

@@ -84,6 +84,11 @@ struct TVPlayerView: View {
             // Screenshot hooks: TJ_TV_PANEL=Info|Subtitles|Quality|Audio opens the panel once playing;
             // TJ_AUTOSTOP=<seconds> closes the player as Back would, so the server stops transcoding.
             let env = ProcessInfo.processInfo.environment
+            // TJ_SCRUB=<seconds> holds a swipe's target at that time.
+            if let time = env["TJ_SCRUB"].flatMap(Double.init) {
+                try? await Task.sleep(for: .seconds(4))
+                scrub = (player.currentTime, time)
+            }
             if let name = env["TJ_TV_PANEL"], let tab = PanelTab(rawValue: name) {
                 try? await Task.sleep(for: .seconds(4))
                 openPanel(tab)
@@ -195,6 +200,8 @@ struct TVPlayerView: View {
                 .frame(maxHeight: .infinity)
             }
             .frame(height: 30)
+            // Clear of the title and time above the bar.
+            .scrubPreview(player.previews, at: scrub?.target, duration: player.duration, width: 400, gap: 110)
             HStack {
                 Text(TimeFormat.clock(time))
                 Spacer()

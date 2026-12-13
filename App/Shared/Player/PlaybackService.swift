@@ -18,6 +18,8 @@ protocol PlaybackService: PlaybackReporter {
     /// sends nothing for `wait` seconds: it is still extracting the track from the file.
     func pictureSubtitleData(itemId: String, mediaSourceId: String, streamIndex: Int, wait: TimeInterval) async throws -> Data
     func primaryImageURL(for item: BaseItem) -> URL?
+    /// One sheet of the item's trickplay pictures (scrub previews).
+    func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data
     /// A copy on the phone: no quality to choose, and nothing the server could burn in.
     var isDownloaded: Bool { get }
 }
@@ -67,6 +69,10 @@ struct JellyfinPlaybackService: PlaybackService {
     }
 
     func primaryImageURL(for item: BaseItem) -> URL? { client.primaryImageURL(for: item, maxHeight: 600) }
+
+    func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data {
+        try await client.trickplaySheet(itemId: itemId, mediaSourceId: mediaSourceId, width: width, index: index)
+    }
 
     func reportStart(_ report: PlaybackReport) async throws { try await client.reportStart(report) }
     func reportProgress(_ report: PlaybackReport) async throws { try await client.reportProgress(report) }

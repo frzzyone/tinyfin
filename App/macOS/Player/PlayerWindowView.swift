@@ -106,6 +106,15 @@ struct PlayerWindowView: View {
             if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
             scrollMonitor = nil
         }
+        #if DEBUG
+        .task {
+            // Screenshot hook: TJ_SCRUB=<seconds> holds the seek bar mid-drag at that time once playing.
+            if let time = ProcessInfo.processInfo.environment["TJ_SCRUB"].flatMap(Double.init) {
+                try? await Task.sleep(for: .seconds(4))
+                scrubbing = time
+            }
+        }
+        #endif
         .onAppear { if scrollMonitor == nil { scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: trackpadScrub) } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if (note.object as? NSWindow) === window { becameKeyAt = Date() }
@@ -410,6 +419,7 @@ struct PlayerControls: View {
                             }
                         }
                     }
+                    .scrubPreview(player.previews, at: scrubbing, duration: player.duration, width: 220)
                     .accessibilityLabel("Position")
                     .accessibilityValue(TimeFormat.clock(scrubbing ?? player.currentTime))
                     Text("-" + TimeFormat.clock(max(0, player.duration - (scrubbing ?? player.currentTime))))

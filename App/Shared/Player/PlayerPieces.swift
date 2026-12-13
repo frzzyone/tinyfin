@@ -243,6 +243,53 @@ enum ControlsAutoHide {
     }
 }
 
+/// The still for a scrub target, when the server has one (`TrickplayPreviews`); nothing otherwise.
+struct ScrubPreview: View {
+    let previews: TrickplayPreviews?
+    let time: Double
+    let width: CGFloat
+
+    var body: some View {
+        if let previews, let image = previews.image(at: time) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .frame(width: width, height: Self.height(previews.info, width: width))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                .shadow(color: .black.opacity(0.5), radius: 8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    static func height(_ info: TrickplayInfo, width: CGFloat) -> CGFloat {
+        width * CGFloat(info.height) / CGFloat(max(1, info.width))
+    }
+
+    /// Where the still's centre goes along a bar: over the target, without running off either end.
+    static func centre(fraction: Double, barWidth: CGFloat, previewWidth: CGFloat) -> CGFloat {
+        let half = previewWidth / 2
+        return min(max(barWidth * CGFloat(min(max(fraction, 0), 1)), half), max(half, barWidth - half))
+    }
+}
+
+extension View {
+    /// Shows the still for `time` above this bar, over the point on it that `time` is at.
+    func scrubPreview(_ previews: TrickplayPreviews?, at time: Double?, duration: Double, width: CGFloat,
+                      gap: CGFloat = 10) -> some View {
+        overlay {
+            if let previews, let time {
+                GeometryReader { geo in
+                    ScrubPreview(previews: previews, time: time, width: width)
+                        .position(x: ScrubPreview.centre(fraction: time / max(duration, 1), barWidth: geo.size.width,
+                                                         previewWidth: width),
+                                  y: -ScrubPreview.height(previews.info, width: width) / 2 - gap)
+                }
+            }
+        }
+    }
+}
+
 /// Holding the picture plays at 2× until the finger lifts, then back to the speed before.
 struct SpeedHold {
     static let speed: Float = 2

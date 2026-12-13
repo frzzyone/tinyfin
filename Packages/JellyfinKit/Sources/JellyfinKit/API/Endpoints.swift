@@ -190,6 +190,12 @@ extension JellyfinClient {
         try await get("/Items/\(id)", query: ["userId": try requireUserId()])
     }
 
+    /// One sheet of an item's trickplay pictures (a JPEG); needs the Authorization header.
+    public func trickplaySheet(itemId: String, mediaSourceId: String?, width: Int, index: Int) async throws -> Data {
+        try await send(makeRequest("GET", "/Videos/\(itemId)/Trickplay/\(width)/\(index).jpg",
+                                   query: ["mediaSourceId": mediaSourceId]))
+    }
+
     /// Primary image URL. Images are public for authenticated sessions via the tag.
     public func primaryImageURL(for item: BaseItem, maxHeight: Int = 450) -> URL? {
         guard let tag = item.imageTags?["Primary"] else { return nil }

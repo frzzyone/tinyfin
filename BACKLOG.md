@@ -29,7 +29,7 @@ Things we know about and have chosen not to do yet. Each should become its own O
 
 ## Apple TV
 
-- **Scrub previews** (trickplay thumbnails while swiping) and holding left/right to scrub.
+- **Holding left/right to scrub.** (Scrub previews are done: `scrub-previews`.)
 - **Siri and system search** ("play Troy"), user profiles, server discovery: left out of the first version.
 
 ## Playback engine

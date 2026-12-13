@@ -108,6 +108,9 @@ public struct BaseItem: Codable, Sendable, Identifiable, Equatable {
     public var mediaStreams: [MediaStream]?
     /// From the single-item request; list requests leave it out.
     public var chapters: [ChapterInfo]?
+    /// The server's scrub pictures: media source id → width → sheets. Single-item request only,
+    /// and only when the library has trickplay turned on.
+    public var trickplay: [String: [String: TrickplayInfo]]?
 
     public init(id: String, name: String? = nil, type: ItemKind? = nil) {
         self.id = id
@@ -148,6 +151,43 @@ public struct BaseItem: Codable, Sendable, Identifiable, Equatable {
     public var dateLabel: String? {
         if type == .episode, let date = premiereDate { return String(date.prefix(10)) }
         return productionYear.map(String.init)
+    }
+}
+
+extension BaseItem {
+    /// The scrub pictures for `mediaSourceId` (else the first source's), at the smallest width.
+    public func trickplay(for mediaSourceId: String?) -> TrickplayInfo? {
+        guard let all = trickplay else { return nil }
+        let widths = mediaSourceId.flatMap { all[$0] } ?? all.sorted { $0.key < $1.key }.first?.value
+        return widths?.values.min { $0.width < $1.width }
+    }
+}
+
+/// One width of an item's trickplay pictures: sheets of `tileWidth` × `tileHeight` pictures of
+/// `width` × `height` pixels, one every `interval` milliseconds.
+public struct TrickplayInfo: Codable, Sendable, Equatable {
+    public var width: Int
+    public var height: Int
+    public var tileWidth: Int
+    public var tileHeight: Int
+    public var thumbnailCount: Int
+    public var interval: Int
+
+    public init(width: Int, height: Int, tileWidth: Int, tileHeight: Int, thumbnailCount: Int, interval: Int) {
+        self.width = width
+        self.height = height
+        self.tileWidth = tileWidth
+        self.tileHeight = tileHeight
+        self.thumbnailCount = thumbnailCount
+        self.interval = interval
+    }
+
+    /// Which sheet holds the picture for `seconds`, and where it is in that sheet (pixels).
+    public func tile(at seconds: Double) -> (sheet: Int, x: Int, y: Int) {
+        let perSheet = max(1, tileWidth * tileHeight)
+        let picture = min(max(0, Int(seconds * 1000 / Double(max(1, interval)))), max(0, thumbnailCount - 1))
+        let inSheet = picture % perSheet
+        return (picture / perSheet, inSheet % max(1, tileWidth) * width, inSheet / max(1, tileWidth) * height)
     }
 }
 

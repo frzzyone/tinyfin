@@ -36,6 +36,11 @@ struct LocalPlaybackService: PlaybackService {
         try Data(contentsOf: folder.appendingPathComponent(Self.subtitleFile(streamIndex, picture: false)))
     }
 
+    /// Sheets aren't downloaded; the player doesn't ask a download for previews.
+    func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data {
+        throw URLError(.fileDoesNotExist)
+    }
+
     func pictureSubtitleData(itemId: String, mediaSourceId: String, streamIndex: Int, wait: TimeInterval) async throws -> Data {
         try Data(contentsOf: folder.appendingPathComponent(Self.subtitleFile(streamIndex, picture: true)))
     }

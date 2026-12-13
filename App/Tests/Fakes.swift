@@ -124,6 +124,13 @@ final class FakeService: PlaybackService, @unchecked Sendable {
 
     func primaryImageURL(for item: BaseItem) -> URL? { nil }
 
+    var downloaded = false
+    var isDownloaded: Bool { downloaded }
+    func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data {
+        record("trickplay:\(mediaSourceId):\(width):\(index)")
+        return try trickplaySheetFixture()
+    }
+
     func reportStart(_ report: PlaybackReport) async throws { record("start:\(report.playSessionId ?? "-")") }
     func reportProgress(_ report: PlaybackReport) async throws {
         record("progress:\(report.playSessionId ?? "-"):\(report.isPaused ? "paused" : "playing")")

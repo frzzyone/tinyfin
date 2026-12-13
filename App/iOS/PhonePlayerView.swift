@@ -133,6 +133,12 @@ struct PhonePlayerView: View {
             // Screenshot hooks: TJ_PHONE_MENU=Quality|Subtitles opens the popover once playing;
             // TJ_AUTOSTOP=<seconds> closes the player as the button would, so the server stops transcoding.
             let env = ProcessInfo.processInfo.environment
+            // TJ_SCRUB=<seconds> holds a sideways swipe at that time; with TJ_SCRUB_SLIDER=1 the slider instead.
+            if let time = env["TJ_SCRUB"].flatMap(Double.init) {
+                try? await Task.sleep(for: .seconds(4))
+                if env["TJ_SCRUB_SLIDER"] == nil { swipeScrubStart = player.currentTime } else { controlsVisible = true }
+                scrubbing = time
+            }
             if let menu = env["TJ_PHONE_MENU"].flatMap(PlayerMenu.init) {
                 try? await Task.sleep(for: .seconds(4))
                 openMenu = menu
@@ -270,6 +276,7 @@ struct PhonePlayerView: View {
     private func scrubIndicator(from start: Double, to target: Double) -> some View {
         let delta = target - start
         return VStack(spacing: 4) {
+            ScrubPreview(previews: player.previews, time: target, width: 220).padding(.bottom, 6)
             Text(TimeFormat.clock(target)).font(.system(size: 30, weight: .semibold).monospacedDigit())
             Text((delta < 0 ? "−" : "+") + TimeFormat.clock(abs(delta))).font(.system(size: 15).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.75))
@@ -393,6 +400,7 @@ struct PhonePlayerView: View {
                 }
             }
             .tint(BrowserStyle.accent)
+            .scrubPreview(player.previews, at: swipeScrubStart == nil ? scrubbing : nil, duration: player.duration, width: 180)
             .accessibilityLabel("Position")
             .accessibilityValue(TimeFormat.clock(scrubbing ?? player.currentTime))
             Text("-" + TimeFormat.clock(max(0, player.duration - (scrubbing ?? player.currentTime)))).monospacedDigit()
