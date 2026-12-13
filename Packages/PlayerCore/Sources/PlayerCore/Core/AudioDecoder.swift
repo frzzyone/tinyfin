@@ -30,7 +30,8 @@ final class AudioDecoder {
     /// Above a millisecond's rounding, below one frame of most codecs (AC-3 32 ms, DTS 10.7 ms).
     static let stampTolerance = 0.005
     /// Shorter frames are joined up to this: AVSampleBufferAudioRenderer plays buffers of a few
-    /// dozen samples (TrueHD's 40) as silence, and takes 512 (DTS) fine.
+    /// dozen samples (TrueHD's 40) as silence, and takes 512 (DTS) fine. 4096 was measured on
+    /// 2026-12-13 (CPU over 4.5 s of AAC, TrueHD, E-AC-3): no difference beyond run-to-run drift.
     static let minimumFrames = 1024
     /// Frames waiting to be joined into one of at least `minimumFrames`.
     private var held: AudioFrame?
