@@ -409,6 +409,8 @@ final class DownloadsTests: XCTestCase {
                                   probe: { [unowned self] _ in self.probedOnMainThread = Thread.isMainThread; return self.probed })
         downloads.transfer = transfer
         downloads.freeBytes = { free }
+        // No languages known: every subtitle track, whatever the machine running the tests is set to.
+        downloads.preferredLanguages = { [] }
         return downloads
     }
 

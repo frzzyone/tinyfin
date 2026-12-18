@@ -91,6 +91,7 @@ final class CarBoxServerTests: XCTestCase {
         let store = DownloadStore(root: downloadsRoot)
         for name in names { try addDownload(name, to: store) }
         let downloads = Downloads(store: store, server: { nil }, probe: { _ in (0, nil) })
+        downloads.preferredLanguages = { [] }   // every subtitle track, whatever this machine's languages
         let model = CarSyncModel(downloads: downloads, tokens: tokens, defaults: defaults,
                                  account: { [unowned self] in self.account }, candidates: { [url] in [url] })
         model.transfer = transfer
