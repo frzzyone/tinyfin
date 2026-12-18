@@ -1,5 +1,6 @@
 import CarSync
 import Foundation
+import PlayerCore
 
 /// The iPhone's `CarUploadTransfer`: background `URLSession`s that keep sending to the car box while
 /// the app is suspended or the phone is locked. Two of them: large files (videos, big picture
@@ -31,6 +32,9 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     private var entries: [Entry]
     private var bodies: [Int: Data] = [:]
     private var lastProgress: [String: Date] = [:]
+    /// When each upload's body started going out, and how much had gone then (a resumed task
+    /// counts from where it picked up), for the rate.
+    private var started: [String: (date: Date, bytes: Int64)] = [:]
     private let ledger: URL
     /// The paired box, as of the last sync. Not written down: the token stays in the Keychain, and
     /// after a relaunch the next sync hands its client over again.
@@ -149,15 +153,19 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     /// Progress is shown for videos (the large ones); small files are done in a moment.
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        guard session === large, let entry = entry(for: task), totalBytesExpectedToSend > 0 else { return }
-        let due = lock.withLock {
-            guard Date().timeIntervalSince(lastProgress[entry.path] ?? .distantPast) > 0.5 else { return false }
-            lastProgress[entry.path] = Date()
-            return true
+        guard let entry = entry(for: task), totalBytesExpectedToSend > 0 else { return }
+        let now = Date()
+        let (due, rate): (Bool, Double?) = lock.withLock {
+            let start = started[entry.path] ?? (now, totalBytesSent - bytesSent)
+            started[entry.path] = start
+            guard session === large, now.timeIntervalSince(lastProgress[entry.path] ?? .distantPast) > 0.5 else { return (false, nil) }
+            lastProgress[entry.path] = now
+            let elapsed = now.timeIntervalSince(start.date)
+            return (true, elapsed > 1 ? Double(totalBytesSent - start.bytes) / elapsed : nil)
         }
         guard due else { return }
         let fraction = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
-        Task { @MainActor in self.model?.uploadProgress(entry.itemId, fraction: fraction) }
+        Task { @MainActor in self.model?.uploadProgress(entry.itemId, fraction: fraction, bytesPerSecond: rate) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -177,6 +185,14 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             }
             if let retry, start(retry) { return }
             outcome = .connection(error?.localizedDescription ?? "no answer")
+        }
+        let start = lock.withLock { started.removeValue(forKey: path) }
+        if let start, let entry = entry(for: task) {
+            let elapsed = Date().timeIntervalSince(start.date)
+            let bytes = task.countOfBytesSent - start.bytes
+            let rate = elapsed > 0 ? Double(bytes) / elapsed / 1_000_000 : 0
+            PlayerLog.network("Car: \(entry.path) \(bytes) bytes in \(String(format: "%.1f", elapsed)) s (\(String(format: "%.2f", rate)) MB/s), "
+                              + (outcome.map { "\($0)" } ?? "done"))
         }
         let entry: Entry? = lock.withLock {
             lastProgress[path] = nil

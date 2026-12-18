@@ -191,6 +191,17 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(relaunched.titleState(downloads.record(hex("finch"))!), .inCar)
     }
 
+    func testSendingShowsItsRate() async throws {
+        let (model, downloads) = try makeModel(["finch"])
+        model.transfer = nil   // nothing actually sent: the film stays out of the car
+        await pair(model)
+        let record = try XCTUnwrap(downloads.record(hex("finch")))
+        model.uploadProgress(record.id, fraction: 0.4)
+        XCTAssertEqual(model.titleState(record), .sending(0.4, bytesPerSecond: nil), "no rate before a second has passed")
+        model.uploadProgress(record.id, fraction: 0.5, bytesPerSecond: 11_000_000)
+        XCTAssertEqual(model.titleState(record), .sending(0.5, bytesPerSecond: 11_000_000))
+    }
+
     func testAnUnpairedBoxIsNotPairedFromTheBackground() async throws {
         let (model, _) = try makeModel(["finch"])
         await model.sync(interactive: false)

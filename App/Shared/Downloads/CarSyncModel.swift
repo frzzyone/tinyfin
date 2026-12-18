@@ -2,6 +2,7 @@ import CarSync
 import Foundation
 import JellyfinKit
 import Observation
+import PlayerCore
 
 /// Sends videos to the car box: on the iPhone a background `URLSession` (`CarUploadManager`) that
 /// carries on while the app is suspended. It reports back through `CarSyncModel.uploadProgress`
@@ -49,6 +50,7 @@ final class CarSyncModel {
     private(set) var freeBytes: Int64?
     /// Fraction sent, for videos being sent now.
     private(set) var sending: [String: Double] = [:]
+    private(set) var sendingRate: [String: Double] = [:]
     /// Files handed to the background transfer and not answered yet.
     private(set) var queuedPaths: Set<String> = []
     /// Titles with files still to send.
@@ -192,7 +194,10 @@ final class CarSyncModel {
         queuedPaths = Set(queued.keys).union(plan.uploads.map(\.path))
         waitingForSpace = Set(plan.waitingForSpace)
         freeBytes = (try? await client.info().freeBytes) ?? freeBytes
-        if let want = plan.wantNow { await transfer?.prioritize(want) }
+        if let want = plan.wantNow {
+            PlayerLog.network("Car: \(want) tapped in the car, sending it first")
+            await transfer?.prioritize(want)
+        }
         state = .ready
     }
 
@@ -279,11 +284,18 @@ final class CarSyncModel {
 
     // MARK: From the uploads
 
-    func uploadProgress(_ itemId: String, fraction: Double) { sending[itemId] = fraction }
+    /// A video's progress, and the rate it's going at (bytes a second) once measurable.
+    func uploadProgress(_ itemId: String, fraction: Double, bytesPerSecond: Double? = nil) {
+        sending[itemId] = fraction
+        if let bytesPerSecond { sendingRate[itemId] = bytesPerSecond }
+    }
 
     func uploadFinished(_ itemId: String, path: String, size: Int64, error: CarError?) {
         queuedPaths.remove(path)
-        if !queuedIds.contains(itemId) { sending[itemId] = nil }
+        if !queuedIds.contains(itemId) {
+            sending[itemId] = nil
+            sendingRate[itemId] = nil
+        }
         switch error {
         case nil:
             carFiles[path] = size
@@ -314,14 +326,14 @@ final class CarSyncModel {
     // MARK: What the Downloads tab shows
 
     enum TitleState: Equatable {
-        case inCar, sending(Double), waitingForCar, waitingForSpace, couldntSend(String)
+        case inCar, sending(Double, bytesPerSecond: Double?), waitingForCar, waitingForSpace, couldntSend(String)
     }
 
     func titleState(_ record: DownloadRecord) -> TitleState? {
         guard isPaired, record.isDone, let name = CarNames.video(forMediaFile: record.mediaFile) else { return nil }
         let local = (try? downloads.store.file(record.id, record.mediaFile).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
         if let size = carFiles["\(record.id)/\(name)"], let local, size == Int64(local) { return .inCar }
-        if let fraction = sending[record.id] { return .sending(fraction) }
+        if let fraction = sending[record.id] { return .sending(fraction, bytesPerSecond: sendingRate[record.id]) }
         if let problem = couldntSend[record.id] { return .couldntSend(problem) }
         if waitingForSpace.contains(record.id) { return .waitingForSpace }
         return .waitingForCar

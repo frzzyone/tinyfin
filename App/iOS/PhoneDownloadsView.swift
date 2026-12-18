@@ -366,7 +366,9 @@ struct CarTitleLine: View {
     private var text: String {
         switch state {
         case .inCar: return "In car"
-        case .sending(let fraction): return "Sending to car · \(Int(fraction * 100))%"
+        case let .sending(fraction, rate):
+            let speed = rate.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) + "/s" } ?? ""
+            return "Sending to car · \(Int(fraction * 100))%" + speed
         case .waitingForCar: return "Waiting for car"
         case .waitingForSpace: return "Waiting for space in the car"
         case .couldntSend(let reason): return "Not in car: \(reason)"
