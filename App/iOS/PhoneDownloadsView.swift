@@ -146,9 +146,6 @@ struct PhoneDownloadsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    if model.car.state != .none {
-                        Section("Car") { CarSection() }
-                    }
                     if !films.isEmpty {
                         Section("Films") {
                             ForEach(films) { record in
@@ -174,6 +171,9 @@ struct PhoneDownloadsView: View {
                     } footer: {
                         Text([Self.forYouNote, used.map { "\(DownloadControl.size($0)) on this iPhone." }].compactMap { $0 }.joined(separator: " "))
                             .scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted)
+                    }
+                    if model.car.state != .none {
+                        Section("Car") { CarSection() }
                     }
                 }
                 .scrollContentBackground(.hidden)
