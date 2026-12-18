@@ -415,12 +415,7 @@ struct CarSection: View {
             case .waitingForCar:
                 line("Waiting for the car", detail: "Downloads go to the car when it's on and this iPhone is open, or from your Sync to Car shortcut.")
             case .ready:
-                if car.queuedIds.isEmpty {
-                    line("Car is up to date", detail: free)
-                } else {
-                    let count = car.queuedIds.count
-                    line(count == 1 ? "Sending 1 title to the car" : "Sending \(count) titles to the car", detail: free)
-                }
+                line(car.readyHeadline, detail: free)
             case .full:
                 line("Car box is full", detail: free)
             case .failed(let reason):
@@ -454,6 +449,9 @@ struct CarSection: View {
             if let answer = car.lastAnswer {
                 Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")
                     .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            }
+            if let box = car.boxDescription {
+                Text("Car box: \(box)").scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
             }
         }
         .padding(.vertical, 4)

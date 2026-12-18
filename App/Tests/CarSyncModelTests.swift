@@ -192,6 +192,21 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(relaunched.titleState(downloads.record(hex("finch"))!), .inCar)
     }
 
+    func testHeadlineSaysWhatKeepsTitlesOut() async throws {
+        let (model, downloads) = try makeModel(["finch"])
+        model.transfer = nil
+        await pair(model)
+        XCTAssertEqual(model.readyHeadline, "Car is up to date", "the stand-in transfer queues nothing")
+        XCTAssertTrue(model.boxDescription?.hasPrefix("127.0.0.1 · b0b0b0b0") == true, model.boxDescription ?? "nil")
+        let record = try XCTUnwrap(downloads.record(hex("finch")))
+        model.uploadFinished(record.id, path: "\(record.id)/video.ts", size: 1, error: .playing)
+        XCTAssertEqual(model.readyHeadline, "1 title couldn't be sent")
+        try await box.set(["freeBytes": 1000, "reserveBytes": 0])
+        try await box.set(["files": [:]])
+        await model.sync(interactive: true)
+        XCTAssertEqual(model.readyHeadline, "1 title is waiting for space in the car")
+    }
+
     func testSendingShowsItsRate() async throws {
         let (model, downloads) = try makeModel(["finch"])
         model.transfer = nil   // nothing actually sent: the film stays out of the car

@@ -74,7 +74,7 @@ final class CarSyncModel {
     @ObservationIgnored var deviceName = "iPhone"
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var looking: Task<Void, Never>?
-    @ObservationIgnored private var boxURL: URL?
+    private var boxURL: URL?
 
     init(downloads: Downloads, tokens: TokenStore, defaults: UserDefaults = .standard,
          account: @escaping () -> CarAccount?, candidates: (() -> [URL])? = nil) {
@@ -191,7 +191,7 @@ final class CarSyncModel {
         for upload in plan.uploads { couldntSend[upload.itemId] = nil }
 
         carFiles = Dictionary(files.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a })
-        queuedPaths = Set(queued.keys).union(plan.uploads.map(\.path))
+        queuedPaths = Set(queued.keys).union(transfer == nil ? [] : plan.uploads.map(\.path))
         waitingForSpace = Set(plan.waitingForSpace)
         freeBytes = (try? await client.info().freeBytes) ?? freeBytes
         if let want = plan.wantNow {
@@ -330,6 +330,27 @@ final class CarSyncModel {
     }
 
     // MARK: What the Downloads tab shows
+
+    /// The Car section's headline once a sync has run: sending, or what still keeps titles out of
+    /// the car, and only then "up to date".
+    var readyHeadline: String {
+        if !queuedIds.isEmpty {
+            return queuedIds.count == 1 ? "Sending 1 title to the car" : "Sending \(queuedIds.count) titles to the car"
+        }
+        if !waitingForSpace.isEmpty {
+            return waitingForSpace.count == 1 ? "1 title is waiting for space in the car" : "\(waitingForSpace.count) titles are waiting for space in the car"
+        }
+        if !couldntSend.isEmpty {
+            return couldntSend.count == 1 ? "1 title couldn't be sent" : "\(couldntSend.count) titles couldn't be sent"
+        }
+        return "Car is up to date"
+    }
+
+    /// Which box the phone talks to (its address and the start of its id), for car tests.
+    var boxDescription: String? {
+        guard let url = boxURL, let id = pairedBoxId else { return nil }
+        return "\(url.host ?? "?") · \(id.prefix(8))"
+    }
 
     enum TitleState: Equatable {
         case inCar, sending(Double, bytesPerSecond: Double?), waitingForCar, waitingForSpace, couldntSend(String)
