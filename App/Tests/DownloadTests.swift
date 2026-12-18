@@ -648,6 +648,55 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: downloads.store.folder("remux").path))
     }
 
+    func testRemovedDownloadsAreRememberedForTheCar() async throws {
+        let user = film("finch", bitrate: 4_000_000), pick = film("dune", bitrate: 4_000_000), unfinished = film("silo", bitrate: 4_000_000)
+        for item in [user, pick, unfinished] { server.streams[item.id] = stream(item, copy: false) }
+        let downloads = makeDownloads()
+        await downloads.download(user)
+        await downloads.download(pick, kind: .forYou)
+        await downloads.download(unfinished)
+        try await finish(downloads, "finch")
+        try await finish(downloads, "dune")
+        downloads.delete("finch")
+        downloads.delete("dune", byUser: false)   // Downloads for you rotating it out
+        downloads.delete("silo")                  // never finished, so never in the car
+        XCTAssertEqual(downloads.store.carRemovals, ["finch", "dune"])
+    }
+
+    func testSignOutLeavesTheCarAlone() async throws {
+        let item = film("finch", bitrate: 4_000_000)
+        server.streams["finch"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "finch")
+        await downloads.signOut()
+        XCTAssertEqual(downloads.store.carRemovals, [], "sign-out removes nothing from the car")
+    }
+
+    func testViewingInTheCarIsKeptAndSent() async throws {
+        let finished = film("finch", bitrate: 4_000_000), started = film("dune", bitrate: 4_000_000)
+        for item in [finished, started] { server.streams[item.id] = stream(item, copy: false) }
+        let downloads = makeDownloads()
+        await downloads.download(finished)
+        await downloads.download(started)
+        try await finish(downloads, "finch")
+        try await finish(downloads, "dune")
+        downloads.carPlayed([(itemId: "finch", positionSeconds: 100, played: false),
+                             (itemId: "finch", positionSeconds: 590, played: true),
+                             (itemId: "dune", positionSeconds: 300, played: false),
+                             (itemId: "gone", positionSeconds: 50, played: false)])
+        XCTAssertEqual(downloads.record("finch")?.item.userData?.played, true)
+        XCTAssertEqual(downloads.record("dune")?.item.userData?.played, false)
+        let resume = try await downloads.playbackService(for: downloads.record("dune")!.item)!.item(id: "dune")
+        XCTAssertEqual(resume.resumePositionSeconds, 300)
+        // Kept on disk before the car is told, so a crash after the ack loses nothing.
+        let saved = ProgressQueue(url: downloads.store.root.appendingPathComponent("progress.json"))
+        XCTAssertEqual(saved.entries["finch"]?.played, true)
+        XCTAssertEqual(saved.entries["gone"]?.positionSeconds, 50, "a title no longer on the phone still reaches the server")
+        await downloads.sync()
+        XCTAssertEqual(Set(server.updates), ["finch", "dune", "gone"])
+    }
+
     func testWherePlaybackStoppedOutlastsSendingIt() async throws {
         let item = film("flipped", bitrate: 4_000_000)
         server.streams["flipped"] = stream(item, copy: false)
@@ -686,6 +735,7 @@ final class DownloadsTests: XCTestCase {
         await downloads.sync()
         XCTAssertEqual(server.updates, ["e3"], "watched, sent")
         XCTAssertNil(downloads.record("e3"), "deleted once the server knows")
+        XCTAssertEqual(downloads.store.carRemovals, ["e3"], "Smart Downloads' removal reaches the car")
         XCTAssertEqual(downloads.record("e4")?.kind, .user)
         XCTAssertEqual(downloads.record("e4")?.status, .downloading)
     }

@@ -1,0 +1,350 @@
+import CarSync
+import Foundation
+import JellyfinKit
+import Observation
+
+/// Sends videos to the car box: on the iPhone a background `URLSession` (`CarUploadManager`) that
+/// carries on while the app is suspended. It reports back through `CarSyncModel.uploadProgress`
+/// and `uploadFinished`.
+protocol CarUploadTransfer: AnyObject {
+    /// Item ids in the session (sending or waiting), with the bytes each will still send.
+    func queued() async -> [String: Int64]
+    func enqueue(_ uploads: [CarUpload], client: CarClient)
+    /// Sends `itemId` next: stops the video being sent unless it is more than 80% sent, and queues
+    /// it again after.
+    func prioritize(_ itemId: String) async
+    func cancelAll()
+}
+
+/// Keeps the car box's library in step with the phone's downloads (openspec car-sync): finds and
+/// pairs the box, runs syncs, and holds what the Downloads tab shows about the car.
+@MainActor
+@Observable
+final class CarSyncModel {
+    enum State: Equatable {
+        /// Never paired: nothing about the car is shown.
+        case none
+        case searching
+        case waitingForCar
+        /// Found a box this phone has no token for. `pairing` once the car shows a code.
+        case needsPairing(pairing: Bool, problem: String?)
+        case syncing
+        case ready
+        /// The car was filled by another server or user.
+        case anotherAccount
+        case confirmRemoval(count: Int, total: Int)
+        case full
+        case failed(String)
+    }
+
+    /// The app's one model, for the Sync to Car intent (which runs without the app's views).
+    static weak var current: CarSyncModel?
+
+    private(set) var state: State
+    /// The car's files, from the last sync and the uploads finished since. Kept across launches, so
+    /// a title stays In car while the car is off.
+    private(set) var carFiles: [String: Int64] = [:] {
+        didSet { defaults.set(try? JSONEncoder().encode(carFiles), forKey: Key.files) }
+    }
+    private(set) var freeBytes: Int64?
+    /// Fraction sent, for videos being sent now.
+    private(set) var sending: [String: Double] = [:]
+    private(set) var queuedIds: Set<String> = []
+    private(set) var waitingForSpace: Set<String> = []
+    private(set) var couldntSend: [String: String] = [:]
+    var isPaired: Bool { pairedBoxId != nil }
+
+    @ObservationIgnored private let downloads: Downloads
+    @ObservationIgnored private let tokens: TokenStore
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored weak var transfer: CarUploadTransfer?
+    /// The signed-in account (server address and user id); nil when signed out.
+    @ObservationIgnored var account: () -> CarAccount?
+    /// Where to look for the box, in turn: what Bonjour finds; the hotspot's addresses (with the
+    /// last one it answered on); every address of the Wi-Fi network. The app sets the first and
+    /// last (`CarDiscovery`); tests leave them empty.
+    @ObservationIgnored var bonjour: () async -> [URL] = { [] }
+    @ObservationIgnored var candidates: () -> [URL]
+    @ObservationIgnored var wifiSubnet: () -> [URL] = { [] }
+    @ObservationIgnored var deviceName = "iPhone"
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var boxURL: URL?
+
+    init(downloads: Downloads, tokens: TokenStore, defaults: UserDefaults = .standard,
+         account: @escaping () -> CarAccount?, candidates: (() -> [URL])? = nil) {
+        self.downloads = downloads
+        self.tokens = tokens
+        self.defaults = defaults
+        self.account = account
+        self.candidates = candidates ?? { CarClient.hotspotHosts.map { CarClient.baseURL(host: $0) } }
+        state = defaults.string(forKey: Key.boxId) == nil ? .none : .waitingForCar
+        carFiles = defaults.data(forKey: Key.files).flatMap { try? JSONDecoder().decode([String: Int64].self, from: $0) } ?? [:]
+    }
+
+    private enum Key {
+        static let boxId = "car.boxId"
+        static let host = "car.lastURL"
+        static let files = "car.files"
+        static func account(_ boxId: String) -> String { "car.account." + boxId }
+        static func token(_ boxId: String) -> String { "car." + boxId }
+    }
+
+    private var pairedBoxId: String? { defaults.string(forKey: Key.boxId) }
+
+    // MARK: Syncing
+
+    /// Runs one sync (or waits for the one running). `interactive`: the app is in the foreground,
+    /// so pairing and the guards can be offered. `findFor`: how long to keep looking for the box.
+    func sync(interactive: Bool, findFor seconds: TimeInterval = 0, confirmRemoval: Bool = false, replace: Bool = false) async {
+        if let running { await running.value; return }
+        let task = Task { await run(interactive: interactive, findFor: seconds, confirmRemoval: confirmRemoval, replace: replace) }
+        running = task
+        await task.value
+        running = nil
+    }
+
+    private func run(interactive: Bool, findFor seconds: TimeInterval, confirmRemoval: Bool, replace: Bool) async {
+        guard let account = account() else { return }
+        if state == .none || state == .waitingForCar { state = .searching }
+        guard let (url, info) = await find(for: seconds) else {
+            if isPaired { state = .waitingForCar } else { state = .none }
+            return
+        }
+        boxURL = url
+        defaults.set(url.absoluteString, forKey: Key.host)
+        freeBytes = info.freeBytes
+        guard info.boxId == pairedBoxId, let token = try? tokens.token(account: Key.token(info.boxId)) else {
+            if interactive { state = .needsPairing(pairing: false, problem: nil) } else if !isPaired { state = .none }
+            return
+        }
+        state = .syncing
+        let client = CarClient(baseURL: url, token: token)
+        do {
+            try await sync(client, info: info, account: account, interactive: interactive,
+                           confirmRemoval: confirmRemoval, replace: replace)
+        } catch CarError.unauthorized {
+            try? tokens.deleteToken(account: Key.token(info.boxId))
+            state = interactive ? .needsPairing(pairing: false, problem: nil) : .waitingForCar
+        } catch CarError.full {
+            state = .full
+        } catch CarError.connection {
+            state = .waitingForCar
+        } catch {
+            state = .failed("Couldn't sync with the car")
+        }
+    }
+
+    private func sync(_ client: CarClient, info: CarInfo, account: CarAccount, interactive: Bool,
+                      confirmRemoval: Bool, replace: Bool) async throws {
+        var files = try await client.files()
+        // What was watched in the car: kept on the phone first, then the car is told it's had.
+        let events = try await client.played().sorted { $0.seq < $1.seq }
+        if let last = events.last {
+            downloads.carPlayed(events.map { (itemId: $0.itemId, positionSeconds: Double($0.positionMs) / 1000, played: $0.played) })
+            try await client.ack(upToSeq: last.seq)
+        }
+        let wants = try await client.want()
+        let queued = await transfer?.queued() ?? [:]
+        let titles = CarTitles.make(downloads.records, store: downloads.store, probe: downloads.probe)
+        let carAccount = (defaults.data(forKey: Key.account(info.boxId))).flatMap { try? JSONDecoder().decode(CarAccount.self, from: $0) }
+        let plan = CarPlan.make(.init(titles: titles, carFiles: files, info: info, removals: Set(downloads.store.carRemovals),
+                                      wants: wants, queued: queued, account: account, carAccount: carAccount,
+                                      removalConfirmed: confirmRemoval, replace: replace))
+        switch plan.stop {
+        case .accountMismatch?:
+            state = .anotherAccount
+            return
+        case let .confirmRemoval(count, total)?:
+            state = .confirmRemoval(count: count, total: total)
+            return
+        case nil:
+            break
+        }
+
+        var deleted: Set<String> = []
+        for path in plan.deletes {
+            do {
+                try await client.delete(path)
+                deleted.insert(path)
+            } catch CarError.playing {
+                continue   // removed at a later sync
+            }
+        }
+        files.removeAll { deleted.contains($0.path) }
+        let removedItems = Set(plan.deletes.map { String($0.prefix(32)) })
+        let stillThere = Set(files.map(\.itemId))
+        let forget = plan.settledRemovals.union(removedItems.subtracting(stillThere))
+        if !forget.isEmpty { downloads.store.carRemovals.removeAll { forget.contains($0) } }
+
+        try await client.putCatalog(plan.catalog)
+        defaults.set(try? JSONEncoder().encode(account), forKey: Key.account(info.boxId))
+
+        var arrived: Set<String> = []
+        for upload in plan.smallFiles {
+            do {
+                try await client.upload(Data(contentsOf: upload.file.url), to: upload.path)
+                arrived.insert(upload.path)
+                files.append(CarFile(path: upload.path, size: upload.file.size))
+            } catch let error as CarError {
+                switch error {
+                case .unauthorized, .full: throw error
+                default: couldntSend[upload.itemId] = "Couldn't send its subtitles"
+                }
+            } catch {
+                couldntSend[upload.itemId] = "Couldn't read its subtitles"
+            }
+        }
+        // A video waits for the next sync if its poster or subtitles didn't arrive.
+        let videos = plan.videos.filter { $0.needs.allSatisfy(arrived.contains) }
+        transfer?.enqueue(videos, client: client)
+        for video in videos { couldntSend[video.itemId] = nil }
+
+        carFiles = Dictionary(files.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a })
+        queuedIds = Set(queued.keys).union(videos.map(\.itemId))
+        waitingForSpace = Set(plan.waitingForSpace)
+        freeBytes = (try? await client.info().freeBytes) ?? freeBytes
+        if let want = plan.wantNow { await transfer?.prioritize(want) }
+        state = .ready
+    }
+
+    /// While the app is open and the paired car hasn't been found, looks again every 20 s: the
+    /// phone isn't told when the box joins its hotspot.
+    func keepLooking() {
+        looking?.cancel()
+        looking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard let self, !Task.isCancelled, self.isPaired, self.state == .waitingForCar else { continue }
+                await self.sync(interactive: true)
+            }
+        }
+    }
+
+    func stopLooking() {
+        looking?.cancel()
+        looking = nil
+    }
+
+    private func find(for seconds: TimeInterval) async -> (URL, CarInfo)? {
+        let deadline = Date().addingTimeInterval(seconds)
+        while true {
+            if let found = await findOnce() { return found }
+            guard Date() < deadline, !Task.isCancelled else { return nil }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    /// Bonjour, then the hotspot (and the last address that answered), then the Wi-Fi network.
+    private func findOnce() async -> (URL, CarInfo)? {
+        let announced = await bonjour()
+        if !announced.isEmpty, let found = await CarClient.find(announced) { return found }
+        var urls = candidates()
+        if let last = defaults.string(forKey: Key.host).flatMap(URL.init(string:)), !urls.contains(last) { urls.insert(last, at: 0) }
+        if let found = await CarClient.find(urls) { return found }
+        let subnet = wifiSubnet().filter { !urls.contains($0) }
+        return subnet.isEmpty ? nil : await CarClient.find(subnet)
+    }
+
+    // MARK: Pairing
+
+    /// Asks the box to show a code.
+    func startPairing() async {
+        guard let url = boxURL else { return }
+        do {
+            _ = try await CarClient(baseURL: url).startPairing()
+            state = .needsPairing(pairing: true, problem: nil)
+        } catch {
+            state = .needsPairing(pairing: false, problem: Self.pairingProblem(error))
+        }
+    }
+
+    /// The code shown on the car screen. Pairing replaces any phone the box had before.
+    func pair(code: String) async {
+        guard let url = boxURL else { return }
+        do {
+            let client = CarClient(baseURL: url)
+            let token = try await client.pair(code: code, deviceName: deviceName)
+            let info = try await client.info()
+            try tokens.setToken(token, account: Key.token(info.boxId))
+            if let old = pairedBoxId, old != info.boxId { try? tokens.deleteToken(account: Key.token(old)) }
+            defaults.set(info.boxId, forKey: Key.boxId)
+            // A new pairing empties the car's catalog: this account fills it from now on.
+            defaults.removeObject(forKey: Key.account(info.boxId))
+            state = .syncing
+            await sync(interactive: true)
+        } catch {
+            let problem = Self.pairingProblem(error)
+            state = .needsPairing(pairing: (error as? CarError) == .badCode, problem: problem)
+        }
+    }
+
+    static func pairingProblem(_ error: Error) -> String {
+        switch error as? CarError {
+        case .openApp?: return "Open Tinyfin Car on the car screen"
+        case .badCode?: return "That code didn't match. Try again."
+        case .codeExpired?: return "The code expired. Ask for a new one."
+        case .locked?: return "Too many wrong codes. Pairing is locked for 10 minutes."
+        default: return "Couldn't reach the car"
+        }
+    }
+
+    // MARK: From the uploads
+
+    func uploadProgress(_ itemId: String, fraction: Double) { sending[itemId] = fraction }
+
+    func uploadFinished(_ itemId: String, path: String, size: Int64, error: CarError?) {
+        sending[itemId] = nil
+        queuedIds.remove(itemId)
+        switch error {
+        case nil:
+            carFiles[path] = size
+            couldntSend[itemId] = nil
+        case .full?:
+            state = .full
+            transfer?.cancelAll()
+            queuedIds = []
+        case .unauthorized?:
+            transfer?.cancelAll()
+            queuedIds = []
+            state = .needsPairing(pairing: false, problem: nil)
+        case .incomplete?:
+            break   // a newer upload of it, or a removal, won
+        case let error?:
+            couldntSend[itemId] = Self.describe(error)
+        }
+    }
+
+    static func describe(_ error: CarError) -> String {
+        switch error {
+        case .playing: return "Playing in the car"
+        case .connection: return "The car went out of reach"
+        default: return "Couldn't send"
+        }
+    }
+
+    // MARK: What the Downloads tab shows
+
+    enum TitleState: Equatable {
+        case inCar, sending(Double), waitingForCar, waitingForSpace, couldntSend(String)
+    }
+
+    func titleState(_ record: DownloadRecord) -> TitleState? {
+        guard isPaired, record.isDone, let name = CarNames.video(forMediaFile: record.mediaFile) else { return nil }
+        let local = (try? downloads.store.file(record.id, record.mediaFile).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        if let size = carFiles["\(record.id)/\(name)"], let local, size == Int64(local) { return .inCar }
+        if let fraction = sending[record.id] { return .sending(fraction) }
+        if let problem = couldntSend[record.id] { return .couldntSend(problem) }
+        if waitingForSpace.contains(record.id) { return .waitingForSpace }
+        return .waitingForCar
+    }
+
+    /// Forgets the car (the user chose to pair with another, or wants it gone).
+    func forget() {
+        if let id = pairedBoxId { try? tokens.deleteToken(account: Key.token(id)) }
+        defaults.removeObject(forKey: Key.boxId)
+        transfer?.cancelAll()
+        carFiles = [:]
+        state = .none
+    }
+}

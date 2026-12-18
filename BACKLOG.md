@@ -27,6 +27,15 @@ Things we know about and have chosen not to do yet. Each should become its own O
 - **App Store** distribution: LGPL FFmpeg under code signing is unresolved; the app is for your own
   devices.
 
+- **Car sync: resumable uploads.** A video that stops mid-way (the car turned off, a stall over
+  120 s) is sent again from the start; a 5 GB film needs about 19 unbroken minutes on 2.4 GHz.
+  The box would have to accept a `Content-Range` PUT onto its `.part`, and the phone to upload a
+  slice of the file.
+- **Car sync: Dolby Vision profile 5.** Untested on the box. If a real P5 original shows wrong
+  colours there, ask Jellyfin for a car copy with the phone's profile minus the DOVI range types.
+- **Car sync: pairing with no downloads.** The car section only shows inside the Downloads list,
+  so a phone with nothing downloaded can't pair; there is also nothing to send.
+
 ## Apple TV
 
 - **Holding left/right to scrub.** (Scrub previews are done: `scrub-previews`.)

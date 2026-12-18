@@ -89,6 +89,16 @@ final class DownloadStore {
         return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
     }
 
+    /// Downloads the phone removed (deleted by the user, or taken away by Downloads for you and Smart
+    /// Downloads), for the car box to remove too. Sign-out writes none: the car keeps its titles.
+    /// The car sync forgets each once the car holds nothing of it; capped for phones without a car.
+    var carRemovals: [String] {
+        get { (try? decoder.decode([String].self, from: Data(contentsOf: root.appendingPathComponent("car-removed.json")))) ?? [] }
+        set { try? encoder.encode(Array(newValue.suffix(Self.carRemovalsCap))).write(to: root.appendingPathComponent("car-removed.json"), options: .atomic) }
+    }
+
+    static let carRemovalsCap = 2000
+
     /// Picks of Downloads for you the user deleted, not to be picked again.
     var dismissed: Set<String> {
         get { (try? decoder.decode(Set<String>.self, from: Data(contentsOf: root.appendingPathComponent("dismissed.json")))) ?? [] }

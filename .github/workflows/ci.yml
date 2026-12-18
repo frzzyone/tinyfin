@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (JellyfinKit + PlayerCore core)
+    name: Linux (JellyfinKit + CarSync + PlayerCore core)
     runs-on: ubuntu-24.04
     container: swift:6.0-noble
     steps:
@@ -25,6 +25,8 @@ jobs:
             libavformat-dev libavcodec-dev libavutil-dev libswresample-dev ffmpeg python3 pkg-config
       - name: JellyfinKit tests
         run: swift test --package-path Packages/JellyfinKit
+      - name: CarSync tests
+        run: swift test --package-path Packages/CarSync
       - name: Generate fixtures
         run: scripts/make-fixtures.sh
       - name: PlayerCore tests
@@ -60,6 +62,8 @@ jobs:
         run: scripts/make-fixtures.sh
       - name: JellyfinKit tests
         run: swift test --package-path Packages/JellyfinKit
+      - name: CarSync tests
+        run: swift test --package-path Packages/CarSync
       - name: PlayerCore tests
         run: swift test --package-path Packages/PlayerCore
       - name: Package tests on an iPhone simulator

@@ -146,6 +146,9 @@ struct PhoneDownloadsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
+                    if model.car.state != .none {
+                        Section("Car") { CarSection() }
+                    }
                     if !films.isEmpty {
                         Section("Films") {
                             ForEach(films) { record in
@@ -255,6 +258,7 @@ struct DownloadRow: View {
                     if record.kind == .forYou {
                         Text("Downloaded for you").scaledFont(size: 12.5).foregroundStyle(BrowserStyle.accent)
                     }
+                    if let car = model.car.titleState(record) { CarTitleLine(state: car) }
                 }
             }
             .contentShape(Rectangle())
@@ -342,5 +346,135 @@ struct PhoneOfflineNote: View {
         .padding(14)
         .background(BrowserStyle.raised, in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, PhoneStyle.side)
+    }
+}
+
+/// Where a download is with the car: In car, Sending, or waiting.
+struct CarTitleLine: View {
+    let state: CarSyncModel.TitleState
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+            Text(text)
+        }
+        .scaledFont(size: 12.5)
+        .foregroundStyle(color)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var text: String {
+        switch state {
+        case .inCar: return "In car"
+        case .sending(let fraction): return "Sending to car · \(Int(fraction * 100))%"
+        case .waitingForCar: return "Waiting for car"
+        case .waitingForSpace: return "Waiting for space in the car"
+        case .couldntSend(let reason): return "Not in car: \(reason)"
+        }
+    }
+
+    private var icon: String {
+        switch state {
+        case .inCar: return "car.fill"
+        case .sending: return "arrow.up.circle"
+        case .couldntSend: return "exclamationmark.circle"
+        default: return "car"
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .inCar, .sending: return BrowserStyle.accent
+        case .couldntSend: return Color(red: 1, green: 0.54, blue: 0.5)
+        default: return BrowserStyle.muted
+        }
+    }
+}
+
+/// The car box at the top of Downloads: pairing, how the last sync went, and the questions only
+/// the user can answer (another account's titles in the car, a large removal).
+struct CarSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var code = ""
+    @State private var confirmingReplace = false
+
+    private var car: CarSyncModel { model.car }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch car.state {
+            case .none:
+                EmptyView()
+            case .searching, .syncing:
+                HStack(spacing: 8) {
+                    ProgressView()
+                    line("Syncing with the car…")
+                }
+            case .waitingForCar:
+                line("Waiting for the car", detail: "Downloads go to the car when it's on and this iPhone is open, or from your Sync to Car shortcut.")
+            case .ready:
+                if car.queuedIds.isEmpty {
+                    line("Car is up to date", detail: free)
+                } else {
+                    let count = car.queuedIds.count
+                    line(count == 1 ? "Sending 1 title to the car" : "Sending \(count) titles to the car", detail: free)
+                }
+            case .full:
+                line("Car box is full", detail: free)
+            case .failed(let reason):
+                line(reason)
+                button("Try again") { Task { await car.sync(interactive: true) } }
+            case let .needsPairing(pairing, problem):
+                if pairing {
+                    line("Enter the code shown on the car screen")
+                    HStack {
+                        TextField("6-digit code", text: $code)
+                            .keyboardType(.numberPad)
+                            .textContentType(.oneTimeCode)
+                            .scaledFont(size: 17)
+                            .foregroundStyle(BrowserStyle.text)
+                        button("Pair") { Task { await car.pair(code: code); code = "" } }
+                            .disabled(code.count != 6)
+                    }
+                } else {
+                    line("Found your car's media box", detail: "Pair once to keep your downloads in the car.")
+                    button("Pair with the car") { Task { await car.startPairing() } }
+                }
+                if let problem { Text(problem).scaledFont(size: 13).foregroundStyle(Color(red: 1, green: 0.54, blue: 0.5)) }
+            case .anotherAccount:
+                line("The car holds another account's titles", detail: "Replace them with this account's downloads, or sign in to that account.")
+                button("Replace") { confirmingReplace = true }
+            case let .confirmRemoval(count, total):
+                line("This would remove \(count) of the \(total) titles in the car",
+                     detail: "They're no longer downloaded on this iPhone.")
+                button("Remove from car") { Task { await car.sync(interactive: true, confirmRemoval: true) } }
+            }
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(BrowserStyle.ground)
+        .confirmationDialog("Replace the car's titles?", isPresented: $confirmingReplace, titleVisibility: .visible) {
+            Button("Replace", role: .destructive) { Task { await car.sync(interactive: true, replace: true) } }
+        } message: {
+            Text("Everything in the car is removed, and this account's downloads are sent instead.")
+        }
+    }
+
+    private var free: String? {
+        car.freeBytes.map { "\(DownloadControl.size($0)) free in the car" }
+    }
+
+    private func line(_ text: String, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(text).scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text)
+            if let detail { Text(detail).scaledFont(size: 13).foregroundStyle(BrowserStyle.dim) }
+        }
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).scaledFont(size: 15).foregroundStyle(BrowserStyle.text)
+                .padding(.horizontal, 18).frame(minHeight: 44).overlay(Capsule().stroke(BrowserStyle.line))
+        }
+        .buttonStyle(.plain)
     }
 }

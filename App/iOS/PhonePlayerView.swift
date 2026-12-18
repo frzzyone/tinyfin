@@ -567,6 +567,10 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
     /// iOS woke the app for the download session: finished files are handed over, then this is called.
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        DownloadManager.shared.backgroundCompletion = completionHandler
+        if identifier == CarUploadManager.sessionIdentifier {
+            CarUploadManager.shared.backgroundCompletion = completionHandler
+        } else {
+            DownloadManager.shared.backgroundCompletion = completionHandler
+        }
     }
 }

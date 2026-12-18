@@ -166,7 +166,8 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
   Apple TV. The iPhone simulator takes the same `SIMCTL_CHILD_` hooks (`TJ_SERVER` with `TJ_USER` signs in with an empty password, as on the demo server), plus
   `TJ_PHONE_MENU=Quality|Subtitles` and `TJ_AUTOSTOP` in the player, `TJ_BROWSER_QUICKLOOK=<title>`
   (for a series, `TJ_PHONE_OPEN=series` opens its first episode inside the sheet; with `TJ_AUTOPLAY` it plays the title),
-  `TJ_BROWSER_SEARCH` with `TJ_BROWSER_TAB=Search`, and `TJ_DOWNLOAD=<title>`
+  `TJ_BROWSER_SEARCH` with `TJ_BROWSER_TAB=Search`, `TJ_CAR_BOX=<url>` (look for the car box only
+  there, e.g. `scripts/test-car-box.py <port>` on the host) with `TJ_CAR_PAIR=<code>|start`, and `TJ_DOWNLOAD=<title>`
   downloads a film or episode (the app container's `Library/Application Support/Downloads` holds
   them; on the demo server Downloads for you starts fetching too, so uninstall when done).
 - `Picture bars: x% top, y% bottom` is the letterbox detector finding black bars inside the frames;

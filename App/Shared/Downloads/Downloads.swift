@@ -359,6 +359,7 @@ final class Downloads {
             Task.detached { try? await server.endEncoding(playSessionId: session) }
         }
         if byUser && record.kind == .forYou { store.dismissed.insert(id) }
+        if record.isDone && !store.carRemovals.contains(id) { store.carRemovals.append(id) }
         store.delete(id)
         records.removeAll { $0.id == id }
         received[id] = nil
@@ -387,17 +388,33 @@ final class Downloads {
     func played(_ id: String, position: Double, stopped: Bool) {
         let runtime = record(id).map { Ticks.seconds($0.item.runTimeTicks ?? 0) }
         queue.record(itemId: id, positionSeconds: position, runtimeSeconds: runtime)
-        if var record = record(id), let entry = queue.entries[id] {
-            record.item.userData = UserItemData(
-                playbackPositionTicks: Ticks.from(seconds: entry.positionSeconds),
-                playedPercentage: runtime.map { $0 > 0 ? entry.positionSeconds / $0 * 100 : 0 }, played: entry.played,
-                lastPlayedDate: ISO8601DateFormatter().string(from: entry.watched))
-            save(record)
-        }
+        showQueued(id, runtime: runtime)
         if stopped {
             if playingId == id { playingId = nil }
             Task { await sync() }
         }
+    }
+
+    /// Viewing in the car, in the order it happened: kept on the phone (stamped with the phone's
+    /// time, as the car's clock can't be trusted) and sent to the server with the rest. The car's
+    /// played flag is taken as it is. Stored before this returns, so the car can be told it's had.
+    func carPlayed(_ events: [(itemId: String, positionSeconds: Double, played: Bool)], at date: Date = Date()) {
+        for event in events {
+            let runtime = record(event.itemId).map { Ticks.seconds($0.item.runTimeTicks ?? 0) }
+            queue.record(itemId: event.itemId, positionSeconds: event.positionSeconds, runtimeSeconds: runtime,
+                         ended: event.played, at: date)
+            showQueued(event.itemId, runtime: runtime)
+        }
+    }
+
+    /// The download's own copy of where the user is, for its row and the player.
+    private func showQueued(_ id: String, runtime: Double?) {
+        guard var record = record(id), let entry = queue.entries[id] else { return }
+        record.item.userData = UserItemData(
+            playbackPositionTicks: Ticks.from(seconds: entry.positionSeconds),
+            playedPercentage: runtime.map { $0 > 0 ? entry.positionSeconds / $0 * 100 : 0 }, played: entry.played,
+            lastPlayedDate: ISO8601DateFormatter().string(from: entry.watched))
+        save(record)
     }
 
     /// Sends the progress waiting, then Smart Downloads and Downloads for you. Run at launch, on

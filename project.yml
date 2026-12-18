@@ -24,6 +24,8 @@ packages:
     path: Packages/JellyfinKit
   PlayerCore:
     path: Packages/PlayerCore
+  CarSync:
+    path: Packages/CarSync
 targets:
   TinyJellyfin:
     type: application
@@ -44,6 +46,7 @@ targets:
     dependencies:
       - package: JellyfinKit
       - package: PlayerCore
+      - package: CarSync
     info:
       path: App/Resources/Info.plist
       properties:
@@ -99,6 +102,7 @@ targets:
     dependencies:
       - package: JellyfinKit
       - package: PlayerCore
+      - package: CarSync
     info:
       path: App/Resources/Info-iOS.plist
       properties:
@@ -115,7 +119,8 @@ targets:
         # Self-hosted Jellyfin servers are commonly plain HTTP on the LAN.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "Tinyfin connects to your Jellyfin server on this network."
+        NSLocalNetworkUsageDescription: "Tinyfin connects to your Jellyfin server, and to your car's media box to keep your downloads in the car."
+        NSBonjourServices: [_tboxdrop._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.tinyjellyfin.Tinyfin
@@ -244,6 +249,7 @@ targets:
       - target: TinyJellyfin
       - package: JellyfinKit
       - package: PlayerCore
+      - package: CarSync
     settings:
       base:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Tinyfin.app/Contents/MacOS/Tinyfin"

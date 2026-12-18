@@ -2,6 +2,9 @@ import Foundation
 #if canImport(UIKit)
 import UIKit
 #endif
+#if !os(tvOS)
+import CarSync
+#endif
 import JellyfinKit
 import Observation
 import PlayerCore
@@ -18,6 +21,8 @@ final class AppModel {
     #if os(iOS)
     let downloads = Downloads(store: DownloadStore(), server: { nil }, probe: MediaFileInfo.read)
     let reachability = ServerReachability()
+    /// The car box, kept in step with the downloads.
+    let car: CarSyncModel
     @ObservationIgnored private var cache: (client: JellyfinClient, library: CachedLibrary)?
     #endif
 
@@ -49,12 +54,24 @@ final class AppModel {
                                deviceName: Self.deviceName, appVersion: version)
         player = PlaybackController(engineFactory: { FFmpegEngine() }, preferences: preferences,
                                     capabilities: PlaybackCapabilities(EngineCapabilities.current()))
+        #if os(iOS)
+        car = CarSyncModel(downloads: downloads, tokens: KeychainTokenStore(), account: { nil })
+        #endif
         FFmpegLog.configure()
         #if os(iOS)
         let capabilities = PlaybackCapabilities(EngineCapabilities.current())
         downloads.server = { [weak self] in
             self?.session.client.map { JellyfinDownloadServer(client: $0, capabilities: capabilities) }
         }
+        car.account = { [weak self] in
+            // The server's address: known offline too (its /System/Info id needs the server).
+            guard let client = self?.client, let userId = client.userId else { return nil }
+            return CarAccount(serverId: client.baseURL.absoluteString, userId: userId)
+        }
+        car.deviceName = Self.deviceName
+        car.bonjour = { await CarDiscovery.browse() }
+        car.wifiSubnet = { CarDiscovery.wifiSubnet() }
+        CarSyncModel.current = car
         reachability.probe = { [weak self] in
             // Signed out, there is no server to be offline from.
             guard let client = self?.client else { return true }

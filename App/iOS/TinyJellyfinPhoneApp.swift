@@ -12,6 +12,15 @@ struct TinyJellyfinPhoneApp: App {
         _model = State(initialValue: model)
         // Here, not in a view: iOS can launch the app in the background just to hand over downloads.
         DownloadManager.shared.activate(model.downloads)
+        CarUploadManager.shared.activate(model.car)
+        #if DEBUG
+        // TJ_CAR_BOX=<url>: look for the car box there (a stub or the Mac box server) instead of the hotspot.
+        if let box = ProcessInfo.processInfo.environment["TJ_CAR_BOX"].flatMap(URL.init(string:)) {
+            model.car.candidates = { [box] }
+            model.car.bonjour = { [] }
+            model.car.wifiSubnet = { [] }
+        }
+        #endif
     }
 
     var body: some Scene {
@@ -37,14 +46,32 @@ struct TinyJellyfinPhoneApp: App {
                     }
                     #endif
                     await model.downloads.sync()
+                    await model.car.sync(interactive: true)
+                    #if DEBUG
+                    // TJ_CAR_PAIR=<code>: pairs with the box found without typing (a stub's fixed code);
+                    // TJ_CAR_PAIR=start only asks the box for a code, for a screenshot of the code field.
+                    if let code = ProcessInfo.processInfo.environment["TJ_CAR_PAIR"], case .needsPairing = model.car.state {
+                        await model.car.startPairing()
+                        if code != "start" { await model.car.pair(code: code) }
+                    }
+                    #endif
+                }
+                // A download that finishes while the app is open goes to the car without waiting
+                // for the next time it comes to the foreground.
+                .onChange(of: model.downloads.records.filter(\.isDone).count) { before, after in
+                    if after > before, model.car.isPaired { Task { await model.car.sync(interactive: true) } }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active: Task {
                         await model.reachability.check()
                         await model.downloads.sync()
+                        await model.car.sync(interactive: true)
+                        model.car.keepLooking()
                     }
-                    case .background: DownloadManager.shared.scheduleRefresh()
+                    case .background:
+                        model.car.stopLooking()
+                        DownloadManager.shared.scheduleRefresh()
                     default: break
                     }
                 }

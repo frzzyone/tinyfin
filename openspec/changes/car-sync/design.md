@@ -1,0 +1,227 @@
+# Design
+
+## Context
+
+The car box (CarLinkit Tbox, Android 13, mpv-based player "Tinyfin Car", built in the tinybox
+project) joins the iPhone's Personal Hotspot at a 172.20.10.x address and serves a small HTTP API on
+port 8765. Its side and the contract were designed together with the tinybox session; the
+contract (v1.1) is copied at the end of this file and is the source of truth for wire details.
+
+On the phone, downloads live in Application Support/Downloads/<itemId>/ (`DownloadStore`):
+`record.json` (the `BaseItem` with its downloaded `MediaSourceInfo`, `isCopy`, sizes,
+`timelineOffset`), `media.<ext>`, `poster.jpg` (series poster for episodes, 300 px high),
+`sub-<index>.srt|.sup`. Server copies are progressive MPEG-TS starting at ~1.44 s; originals are the
+library file. `DownloadManager` runs one background download session (Wi-Fi only). Viewing done on
+the phone goes through `Downloads.played` into `ProgressQueue` (persisted, flushed to Jellyfin when
+reachable). `Downloads.delete(_:byUser:)` is the one path for user deletes and planner removals;
+`Downloads.signOut` uses `DownloadStore.deleteAll`.
+
+For a server copy, `record.json` keeps the source's stream facts (only size scaled), so it is not
+evidence of what the file holds; the file itself is.
+
+This Mac has no Xcode yet; the CI (Linux and macOS) runs the packages' tests.
+
+## Goals / Non-Goals
+
+**Goals:** the car mirrors the phone's downloads with no user action after pairing; car viewing
+reaches Jellyfin; a title can be played in the car before it arrives; nothing about the car shows
+for users without one; the sync never disturbs playback on the phone.
+
+**Non-Goals:** car copies or re-encoding, resumable uploads, streaming from Jellyfin to the
+car, the Mac and Apple TV apps, a settings screen.
+
+## Decisions
+
+### A Foundation-only `CarSync` package
+
+Everything that isn't UIKit or URLSession-background glue goes into `Packages/CarSync` (depends on
+nothing; no JellyfinKit types cross into it):
+- `CarContract`: Codable types for info, pair, catalog, files, want, played, errors.
+- `CarClient`: the contract over `URLSession` (a plain session for everything except video PUTs):
+  probe of .2–.14 in parallel with a 2 s timeout, pair, info, files, catalog, small PUTs, DELETE,
+  want, played, ack; maps statuses to typed errors.
+- `CarPlan`: given the phone's titles (`CarTitle`: itemId, kind, watch-likelihood rank, files with
+  sizes, runtime, resume), the car's files and info, tombstones, wants, tasks already queued, and
+  server/user ids, it returns the catalog, the DELETEs, the small files to send, the videos to
+  enqueue in order within the budget, and any guard that stops the sync (`accountMismatch`,
+  `confirmRemoval(count, total)`). Pure, so every rule has a unit test.
+- `CarNames`: `video.<ext>`, `poster.jpg`, `sub.<n>.<lang>[.forced][.default].<ext>` checked
+  against the contract's path pattern.
+- `MP4Layout`: reads top-level atoms of an MP4/MOV and says whether `moov` comes before `mdat`.
+
+Why a package rather than App/Shared: it is the only way to test this logic on Linux CI and on this
+Mac before Xcode is installed, and it keeps the box protocol out of the app's models. JellyfinKit is
+the Jellyfin client; the car protocol doesn't belong there.
+
+### The app side
+
+- `CarTitles` (App/Shared/Downloads) maps done `DownloadRecord`s to `CarTitle`s: sizes from the
+  folder, runtime from `RunTimeTicks` else `MediaFileInfo.read(file)`, language and flags from the
+  record's subtitle streams (whose files exist), resume from the record's `userData`, and the rank
+  (Next up first episode per series, then started films, then the rest).
+- Tombstones: `Downloads.delete` appends the item id to `car-removed.json` in the store root (both
+  user and planner removals). Sign-out goes through `DownloadStore.deleteAll`, which writes none
+  and also clears the file: removals not yet confirmed by the car are dropped, and those titles
+  stay in the car until Replace/clean up (acceptable; sign-out is rare). A tombstone is dropped once
+  the car has no file under that id.
+- Car events: each `played` event becomes `ProgressQueue.record(itemId:positionSeconds:runtimeSeconds:at: now)`
+  with `played` honoured, and updates the download's `userData` like a phone play. Persisted before
+  the ack.
+- `CarSync` coordinator (App/iOS): one sync at a time; the steps in the contract's order; foreground
+  triggers (scene active, NWPathMonitor seeing the hotspot interface while active) and the intent.
+- `CarUploadManager` (App/iOS): a second background `URLSession`
+  (`app.tinyjellyfin.Tinyfin.car`), `httpMaximumConnectionsPerHost = 1`, `uploadTask(with:fromFile:)`
+  with PUT, `taskDescription = itemId + ".video"`; progress into an observable map for the
+  Downloads rows. Want handling cancels the running task unless >80% sent.
+- `SyncToCarIntent` (App/iOS, App Intents, `openAppWhenRun = false`): probe retry 15 s, then the
+  sync without pairing or prompts; guards that need the user are left for the foreground.
+- Token: `KeychainTokenStore` with account `car.<boxId>`; the paired box id in the app's defaults.
+- The catalog's `serverId` is the server's address (`client.baseURL`), not Jellyfin's
+  `/System/Info` id: syncs happen in the car, where the server is often out of reach, and the
+  address is always known. It only has to tell accounts apart.
+- The coordinator lives in App/Shared (`CarSyncModel`, behind a `CarUploadTransfer` protocol like
+  `DownloadTransfer`), so the Mac test target drives it against `test-car-box.py`; only the
+  background session (`CarUploadManager`), the intent and the views are iPhone-only.
+- `CarUploadManager` writes its queue (item, path, file, size, attempts) to `car-uploads.json` but
+  not the box's address or token: after a relaunch a retry waits for the next sync, which hands
+  the client over again.
+- The phone isn't told when the box joins its hotspot, so while the app is open and the paired car
+  hasn't been found, it looks again every 20 s. A download that finishes while the app is open
+  starts a sync too (found on the simulator: otherwise it waited for the next foreground).
+- The car's file list is kept in the app's defaults (`car.files`), so a title stays In car while
+  the car is off; a sync replaces it with what the box reports.
+- Simulator runs (task 3.5, 2026-12-18): DEBUG hooks `TJ_CAR_BOX=<url>` (look only there),
+  `TJ_CAR_PAIR=<code>` (pair without typing) and `TJ_CAR_PAIR=start` (show the code field), with
+  `test-car-box.py`'s `slowPut` to watch Sending. The simulator app must be signed to run locally
+  (`CODE_SIGN_IDENTITY=-`): built unsigned it has no Keychain entitlement and sign-in fails.
+- `NSLocalNetworkUsageDescription` reworded to cover the car box; `NSBonjourServices` lists
+  `_tboxdrop._tcp` (see Discovery below).
+
+### Ordering and wants
+
+Videos are handed to the background session all at once in rank order (the friendly pattern for
+iOS); with one connection per host they start in practice in FIFO order, which isn't promised, so
+the UI reports what the car actually holds. Wants are only served while the app is awake; the
+car's own UI says so. Chaining one task per background wake was rejected: iOS delays relaunches of
+background sessions more and more.
+
+### Testing
+
+- `CarSync` tests: plan rules, names, MP4 layout (tiny generated atom files), contract coding.
+- `CarClient` against `scripts/test-car-box.py`, a stateful stub of the contract (in-memory files,
+  pairing with a fixed code, 507/409/401 switches, early answer while draining the body). Separate
+  from `test-http-server.py`, which serves media for PlayerCore and stays stateless.
+- App tests (Xcode): `CarTitles` from fake records, tombstones written on delete and not on
+  sign-out, events into `ProgressQueue`.
+- End to end: the tinybox session's Mac-runnable box server with an iPhone simulator, then the
+  real car (manual checklist).
+
+## Risks / Trade-offs
+
+- Background uploads to a hotspot client under Local Network privacy are unproven: test on a real
+  iPhone first (task 5.1). Fallback: foreground uploads with a background-task extension.
+- No resumable uploads: a 5 GB title needs ~19 min of unbroken link on 2.4 GHz; a stall over 120 s
+  restarts it.
+- `taskDescription` dedupe relies on `getAllTasks` returning tasks from earlier launches, which
+  background sessions do once recreated with the same identifier.
+- A server-side file move changes the Jellyfin id: the title is sent again and the old copy stays
+  until Replace/clean up.
+
+- Two video uploads at once break both ends: the box keeps one large upload and aborts the older,
+  which the phone sees as a lost connection. Found end to end (`CarBoxServerTests`, 2026-12-18)
+  when the test transfer sent videos side by side; the real background session has one connection
+  per host, and the test transfer now sends one after another too.
+
+## Open Questions
+
+- Discovery, settled in the car (2026-12-18): the iPhone's hotspot only broadcasts while its
+  Settings page is open, so the box lives on the CarPlay unit's Wi-Fi (Carpodgo, PND_3766,
+  192.168.43.0/24, box at 192.168.43.3), which the iPhone joins for wireless CarPlay. Safari on the
+  phone reached the box's /v1/info there with CarPlay running: no client isolation. The hotspot is
+  the fallback. The phone looks in turn: Bonjour `_tboxdrop._tcp` (`CarDiscovery.browse`, resolved
+  to IPv4 by connecting), the hotspot addresses and the last one that answered, then a /24 probe of
+  the Wi-Fi (`en0`) address (private ranges only, never the hotspot's), which covers PND_3766 when
+  Bonjour doesn't cross it. `NSBonjourServices` lists `_tboxdrop._tcp`. `CarDiscovery` is in the
+  CarSync package: the Mac test host (an unsigned debug app) isn't allowed to browse the local
+  network, `swift test` from the terminal is.
+
+- Whether a 45 s Wait in a background Shortcuts automation is honoured on the user's iOS version
+  (manual check).
+- Dolby Vision profile 5 originals on the box (untested on the box side); a car copy only if they
+  fail.
+
+## Contract v1.1 (copied from the tinybox design, phone-binding parts)
+
+```text
+== Contract v1 (HTTP/1.1, box port 8765) ==
+- Discovery: probe http://172.20.10.{2..14}:8765/v1/info (2 s timeout each, parallel). No Bonjour.
+- Auth: `Authorization: Bearer <token>` on every call except GET /v1/info, POST /v1/pair*, /local/*. Else 401.
+- Every response: `Connection: close`.
+- JSON: UTF-8, camelCase, request bodies ≤4 MB, unknown fields ignored. Errors: {"error":"<code>","message":"…"}.
+- No wall-clock times anywhere.
+
+Info and pairing (one phone)
+- GET /v1/info → {"name":"Tbox","boxId":"…","apiVersion":1,"freeBytes":…,"reserveBytes":5368709120,"paired":true}
+- POST /v1/pair/start → 202 {"expiresInMs":120000} only while Tinyfin Car is foreground; else 409 open_app.
+- POST /v1/pair {"code":"123456","deviceName":"iPhone"} → 200 {"token":"<64 hex>"} | 403 bad_code | 410 code_expired; 3 wrong → 423 locked 10 min.
+- A successful pair REPLACES any previous phone's token and catalog.
+
+Catalog: PUT /v1/catalog → 204
+{"serverId","userId","items":[{"itemId":"32 lowercase hex","kind":"movie|episode","title","year","series","season","episode",
+ "runtimeMs","video":{"name":"video.mkv","size"},"subs":[{"name":"sub.3.eng.forced.srt","size","lang","forced","default"}],
+ "poster":{"name":"poster.jpg","size"},"progressive":true,"resumeMs":0,"played":false}]}
+- Items not in catalog are hidden; files stay until DELETEd.
+- Resume while arriving: MP4/MKV when received ≥ size×resumeMs/runtimeMs + 10% size. TS never.
+- Box position wins until a catalog arrives after that item's played event was acked.
+- Posters JPEG ≤592×888. Missing sub language → `und`.
+
+Files: path = <itemId>/<name>, ^[0-9a-f]{32}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (name starts alphanumeric; tightened after v1.1), not ending .part; else 400 bad_path.
+- GET /v1/files → {"files":[{"path","size","playing"}]} (finished only).
+- PUT /v1/files/<path>, raw body, Content-Length required (411).
+  Checks before body: auth, path, length, freeBytes − len ≥ reserve (507 full + freeBytes), same-size finished (200), playing (409).
+  Early answers: box keeps reading/discarding to the end, then closes. 120 s read timeout ≥16 MB, 30 s small.
+  fsync + rename when complete → 201. Short/timeout → .part deleted (unless playing).
+  One PUT ≥16 MB at a time; newer aborts in-flight (incl. retry of same path = replace). Small PUTs always run.
+- DELETE /v1/files/<path> → 204 | 404 | 409 playing. Aborts in-flight PUT of that path.
+
+Box → phone
+- GET /v1/want → {"itemIds":[…]} newest first.
+- GET /v1/played → {"events":[{"seq","itemId","positionMs","durationMs","played"}]}; POST /v1/played/ack {"upToSeq"} → 204.
+  played = last heartbeat ≥90% of catalog runtimeMs. Phone acks once durably stored; stamps its own receive time.
+
+== Phone sync routine ==
+probe → pair if needed → GET info + files → GET played → persist → ack → target set →
+DELETEs (tombstones only; >50% of car videos needs foreground confirmation; serverId/userId mismatch → change nothing, foreground "Replace")
+→ PUT catalog (resume merged) → posters/subs via ordinary foreground session (video waits if its subs didn't arrive)
+→ GET want → enqueue background video uploads: want first, small-first within equal priority, only what fits
+(freeBytes − reserve − already queued), dedupe by taskDescription = itemId+kind.
+- 4xx/5xx final for a file; connection errors retry max 3.
+- Want served only while awake: cancels running task unless >80% done.
+- Phone probes each file (codec/bit depth/range/DV profile, moov position); progressive=false only for moov-at-end MP4.
+- runtimeMs always set (RunTimeTicks/10000, else file duration).
+- Intent retries probe every 2 s for ~15 s, then exits quietly. Shortcut: Bluetooth connects → Wait 45 s → Sync to Car.
+
+User decisions: automatic sync; mirror by tombstone (explicit delete, or Downloads-for-you rotating out); never while
+playing; sign-out/server switch never wipes the car; unsent titles playable from the box; subtitle styling doesn't
+matter; syncing must never affect playback.
+
+Not in v1: resumable uploads, Bonjour, HEAD, streaming from Jellyfin, ASS styling in copies, autoplay next, About sheet.
+```
+
+### Box v0.5 additions (from tinybox, 2026-12-17)
+
+1. POST /v1/pair body ≤1 KB (else 400). JSON nesting depth ≤32 everywhere. The box takes at most 32
+   concurrent connections: the phone keeps to a few (probe excepted, which hits other addresses).
+2. 507 `full` can also arrive at the END of a PUT (disk filled mid-upload), after the box drained
+   the body. Same handling as the up-front 507: final for that file, stop the queue, "Car box is full".
+3. 201 only when the file was renamed into place. A PUT that lost to a newer PUT of the same path or
+   to a DELETE ends with 400 `incomplete` (or a closed connection): final for that task.
+4. GET /v1/want lists only itemIds in the current catalog.
+5. Bonjour is live: `_tboxdrop._tcp`, instance "Tbox", port 8765, TXT `api=1`, `boxId=<32 hex>`.
+   Not seen from a Mac on the user's home mesh Wi-Fi (unexplained), so the probes stay as fallbacks.
+6. Re-pairing clears the previous phone's played events and box positions; seq stays monotonic.
+7. `played` stays true while a watched title is rewatched; positions are only recorded once
+   playback has really started.
+8. POST /v1/played/ack clamps upToSeq to the box's current seq.
+9. If the upload of the title being watched dies or is replaced, the box stops playback, shows
+   "Sending stopped" and puts that itemId back at the front of /v1/want.

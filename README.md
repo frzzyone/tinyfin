@@ -118,6 +118,15 @@ iPhone in a title's quick look queues it on your server; the phone downloads it 
 syncs (when you open it, or in the background when iOS allows). Titles already on the phone show
 On iPhone instead.
 
+**In the car**: if your car has an Android media box running Tinyfin Car on the same Wi-Fi as your
+iPhone (the car's CarPlay Wi-Fi, your iPhone's hotspot, or home), pair it once with the code on the car screen (Downloads shows the box when it finds it). From then
+on the car holds what your downloads hold: Tinyfin sends each download as it is, with its
+subtitles and poster, when you open the app or from a Sync to Car shortcut (for example, run
+"Wait 45 s, then Sync to Car" when the car's Bluetooth connects), and keeps sending with the phone
+locked. What you watch in the car reaches your server like any offline viewing. Deleting a
+download removes it from the car; signing out doesn't. A title you start in the car before it has
+arrived is sent first while Tinyfin is open, and plays as it arrives.
+
 To run it on your phone, put your team in `App/Signing.local.xcconfig` (git-ignored):
 
 ```
