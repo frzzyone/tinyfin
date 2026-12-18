@@ -249,3 +249,14 @@ Not in v1: resumable uploads, Bonjour, HEAD, streaming from Jellyfin, ASS stylin
 8. POST /v1/played/ack clamps upToSeq to the box's current seq.
 9. If the upload of the title being watched dies or is replaced, the box stops playback, shows
    "Sending stopped" and puts that itemId back at the front of /v1/want.
+
+### Keep-alive (box Server.java as of 2026-12-18 19:24, replaces "Connection: close on everything")
+
+- HTTP/1.1 keep-alive unless the request says `Connection: close`.
+- Keep-alive only when the request body was read in full (or there was none). Every early answer
+  (4xx, 507, "already here" 200 before the body) sends `Connection: close`, drains the rest of the
+  body, then closes. A 201 after a full PUT body keeps the connection.
+- A bad request line, too many headers, any 500 or a body cut mid-way: close. `/local` always closes.
+- The box drops an idle kept-alive connection after 15 s. The phone copes as it is: an upload that
+  hits a dropped connection retries (up to 3 times); a sync call that hits one ends that sync, and
+  the next sync starts fresh.
