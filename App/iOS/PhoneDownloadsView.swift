@@ -369,6 +369,7 @@ struct CarTitleLine: View {
         case let .sending(fraction, rate):
             let speed = rate.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) + "/s" } ?? ""
             return "Sending to car · \(Int(fraction * 100))%" + speed
+        case .queued: return "Queued for car"
         case .waitingForCar: return "Waiting for car"
         case .waitingForSpace: return "Waiting for space in the car"
         case .couldntSend(let reason): return "Not in car: \(reason)"
@@ -448,6 +449,10 @@ struct CarSection: View {
             }
             if let answer = car.lastAnswer {
                 Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")
+                    .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            }
+            if car.isPaired {
+                Text("To sync without opening Tinyfin: Shortcuts → Automation → CarPlay connects → Wait 45 s → Sync to Car.")
                     .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
             }
             if let box = car.boxDescription {

@@ -65,7 +65,7 @@ final class CarTitlesTests: XCTestCase {
         XCTAssertEqual(title.item.subs.map(\.size), [10, 20])
         XCTAssertEqual(title.item.subs.map(\.lang), ["eng", "und"])
         XCTAssertEqual(title.poster?.size, 30)
-        XCTAssertEqual(title.rank, 1, "started")
+        XCTAssertEqual(title.rank, 0, "the only title, first")
     }
 
     func testAnMKVOriginalAndAnMP4WithItsIndexAtTheEnd() throws {
@@ -102,23 +102,42 @@ final class CarTitlesTests: XCTestCase {
         XCTAssertTrue(make().isEmpty)
     }
 
-    func testRankNextUnwatchedEpisodeThenStartedThenTheRest() throws {
-        func episode(_ name: String, _ season: Int, _ number: Int, played: Bool = false, position: Int64 = 0) throws {
+    func testOrderInProgressThenNextEpisodesThenNewest() throws {
+        let base = Date(timeIntervalSince1970: 1_766_000_000)
+        func finished(_ name: String, _ minutes: Double) throws {
+            var record = try XCTUnwrap(store.record(id: hex(name)))
+            record.finished = base.addingTimeInterval(minutes * 60)
+            try store.save(record)
+        }
+        func episode(_ name: String, _ season: Int, _ number: Int, played: Bool = false) throws {
             try saved(name, type: .episode) {
                 $0.seriesId = "silo"
+                $0.seriesName = "Silo"
                 $0.parentIndexNumber = season
                 $0.indexNumber = number
-                $0.userData = UserItemData(playbackPositionTicks: position, played: played)
+                $0.userData = UserItemData(played: played)
             }
         }
         try episode("s1e1", 1, 1, played: true)
         try episode("s1e2", 1, 2)
         try episode("s2e1", 2, 1)
-        try saved("started") { $0.userData = UserItemData(playbackPositionTicks: 10_000_000, played: false) }
-        try saved("unstarted")
-        let ranks = Dictionary(uniqueKeysWithValues: make().map { ($0.item.title, $0.rank) })
-        XCTAssertEqual(ranks, ["s1e2": 0, "started": 1, "s1e1": 2, "s2e1": 2, "unstarted": 2])
-        XCTAssertEqual(make().first { $0.item.title == "s1e1" }?.item.played, true)
-        XCTAssertEqual(make().first { $0.item.title == "s1e2" }?.item.kind, .episode)
+        try saved("older-watch") { $0.userData = UserItemData(playbackPositionTicks: 10_000_000, played: false, lastPlayedDate: "2026-12-01T10:00:00.0000000Z") }
+        try saved("recent-watch") { $0.userData = UserItemData(playbackPositionTicks: 10_000_000, played: false, lastPlayedDate: "2026-12-17T21:00:00.0000000Z") }
+        try saved("old-film")
+        try saved("new-film")
+        try finished("old-film", 1); try finished("new-film", 30); try finished("s1e1", 5); try finished("s2e1", 10)
+
+        let titles = make()
+        XCTAssertEqual(titles.map(\.item.title), ["recent-watch", "older-watch", "s1e2", "new-film", "s2e1", "s1e1", "old-film"])
+        XCTAssertEqual(titles.map(\.rank), Array(0..<7))
+
+        XCTAssertEqual(make().map(\.item.title), titles.map(\.item.title), "the same order every time")
+
+        let film = try XCTUnwrap(titles.first { $0.item.title == "new-film" })
+        XCTAssertEqual(film.item.addedAt, Int64((base.timeIntervalSince1970 + 30 * 60) * 1000))
+        XCTAssertNil(film.item.seriesId)
+        XCTAssertEqual(titles.first { $0.item.title == "s1e2" }?.item.seriesId, "silo")
+        XCTAssertEqual(titles.first { $0.item.title == "recent-watch" }?.item.lastPlayedAt,
+                       Int64(ISO8601DateFormatter().date(from: "2026-12-17T21:00:00Z")!.timeIntervalSince1970 * 1000))
     }
 }

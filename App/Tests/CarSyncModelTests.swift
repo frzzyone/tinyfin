@@ -80,6 +80,14 @@ final class ImmediateTransfer: CarUploadTransfer {
     func cancelAll() { cancelled += 1 }
 }
 
+/// Takes uploads and never sends them.
+final class SilentTransfer: CarUploadTransfer {
+    func queued() async -> [String: Int64] { [:] }
+    func enqueue(_ uploads: [CarUpload], client: CarClient) {}
+    func prioritize(_ itemId: String) async {}
+    func cancelAll() {}
+}
+
 @MainActor
 final class CarSyncModelTests: XCTestCase {
     var root: URL!
@@ -217,6 +225,22 @@ final class CarSyncModelTests: XCTestCase {
         try await box.set(["files": [:]])
         await model.sync(interactive: true)
         XCTAssertEqual(model.readyHeadline, "1 title is waiting for space in the car")
+    }
+
+    func testQueuedWhileTheCarIsThere() async throws {
+        let (model, downloads) = try makeModel(["finch"])
+        model.transfer = nil
+        await pair(model)
+        let silent = SilentTransfer()   // the model holds its transfer weakly
+        model.transfer = silent
+        await model.sync(interactive: true)
+        let record = try XCTUnwrap(downloads.record(hex("finch")))
+        XCTAssertEqual(model.titleState(record), .queued)
+        // The car gone: no longer "queued", even while the phone looks for it again.
+        box.stop()
+        await model.sync(interactive: true)
+        XCTAssertEqual(model.titleState(record), .waitingForCar)
+        withExtendedLifetime(silent) {}
     }
 
     func testSendingShowsItsRate() async throws {

@@ -285,3 +285,22 @@ without cellular) outlived the update, pointing at files by absolute path; a tas
 be read sends an empty body, and the box took it as the whole video, so nothing played. Now an app
 opened on screen drops leftover tasks, the ledger keeps paths relative to Application Support, and
 no task starts unless the file on disk is the planned size.
+
+### Contract v1.3: catalog fields for "always something to watch" (agreed 2026-12-19, optional)
+
+Per catalog item, each optional; the box falls back when absent:
+- `addedAt` (number, epoch ms): when the download finished (`DownloadRecord.finished`, else when it
+  was queued). Box fallback: the video file's mtime.
+- `lastPlayedAt` (number, epoch ms): the download's last played date (phone, car via the phone, or
+  Jellyfin). The box takes the later of its own and this.
+- `seriesId` (string, episodes only): the Jellyfin series id. Box fallback: the series name.
+
+The phone also changed for this:
+- Sending order (`CarTitles.make`, `rank` = position): titles in progress, most recently watched
+  first; then each series' next unwatched episode; then the rest, newest download first; ties by
+  id. A title tapped on the car still goes first (`CarPlan`).
+- At a sync, at most every 15 minutes, a finished download takes Jellyfin's position when
+  Jellyfin's last-played date is newer and the phone has nothing unsent for it, so the car resumes
+  where the user stopped on the TV or the Mac.
+- Downloads rows say "Queued for car" for titles handed to the uploader while the car is there,
+  and the Car section shows the Shortcuts tip.

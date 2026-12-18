@@ -356,7 +356,7 @@ final class CarSyncModel {
     }
 
     enum TitleState: Equatable {
-        case inCar, sending(Double, bytesPerSecond: Double?), waitingForCar, waitingForSpace, couldntSend(String)
+        case inCar, sending(Double, bytesPerSecond: Double?), queued, waitingForCar, waitingForSpace, couldntSend(String)
     }
 
     func titleState(_ record: DownloadRecord) -> TitleState? {
@@ -366,6 +366,8 @@ final class CarSyncModel {
         if let fraction = sending[record.id] { return .sending(fraction, bytesPerSecond: sendingRate[record.id]) }
         if let problem = couldntSend[record.id] { return .couldntSend(problem) }
         if waitingForSpace.contains(record.id) { return .waitingForSpace }
+        // Handed to the uploads while the car is there, not started yet.
+        if queuedIds.contains(record.id), state == .ready || state == .syncing { return .queued }
         return .waitingForCar
     }
 

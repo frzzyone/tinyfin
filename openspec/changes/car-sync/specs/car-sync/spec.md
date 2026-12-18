@@ -104,13 +104,22 @@ subtitle files the phone holds, no more.
 - **THEN** its poster and subtitles are queued just before its video, not behind other titles' videos
 
 ### Requirement: Sending order
-Titles SHALL be sent in this order: titles tapped Play on the car first (newest first), then the
-Next up episode of each series, then titles started on the phone, then the rest; smaller videos
-first among equals.
+Titles SHALL be sent in this order: titles tapped Play on the car first (newest first), then titles
+in progress (most recently watched first, wherever they were watched), then the next unwatched
+episode of each series, then the rest, newest download first.
 
 #### Scenario: Watch order
-- **WHEN** the phone holds a series' Next up episode and an unstarted film, neither in the car
-- **THEN** the episode's files are queued before the film's
+- **WHEN** the phone holds a film watched halfway yesterday, a series' next episode and a film downloaded this morning, none in the car
+- **THEN** the half-watched film goes first, then the episode, then the new film
+
+### Requirement: Resume where the user stopped anywhere
+The catalog's resume position SHALL follow the user's latest viewing on any device: at a sync, a
+download SHALL take Jellyfin's position when Jellyfin's is newer and the phone has none waiting to
+be sent. Each title SHALL tell the car when it was downloaded and last watched, and its series.
+
+#### Scenario: Watched on the TV
+- **WHEN** the user watched a downloaded film on the Apple TV last night and gets in the car
+- **THEN** after the phone's next sync the car resumes it where the TV stopped
 
 ### Requirement: Only what fits, once, with limited retries
 A sync SHALL hand over only what fits in the car's free space less its reserve and less what is

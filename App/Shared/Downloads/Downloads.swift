@@ -75,6 +75,7 @@ final class Downloads {
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
+    @ObservationIgnored private var lastProgressRefresh: Date?
     /// Tries for a server copy before giving up: each is a full new encode.
     static let copyAttempts = 3
 
@@ -163,9 +164,25 @@ final class Downloads {
         }
     }
 
-    /// The tracks the downloaded file doesn't carry: all of them for a copy (picture ones too, the
-    /// ones the server has extracted, or a film with only PGS has none), the external text ones for
-    /// an original.
+    /// Where the user is in each download, as Jellyfin knows it: watching on the TV or the Mac
+    /// moves a download's resume point too, so the phone and the car pick up there. Viewing the
+    /// phone hasn't sent yet wins, and so does a newer one already on the download. One request
+    /// per download, so at most every 15 minutes.
+    private func refreshProgress(_ server: DownloadServer, now: Date = Date()) async {
+        if let last = lastProgressRefresh, now.timeIntervalSince(last) < 15 * 60 { return }
+        lastProgressRefresh = now
+        for record in records where record.isDone && queue.entries[record.id] == nil {
+            guard let remote = try? await server.userData(itemId: record.id),
+                  let remoteDate = remote.lastPlayedDate.flatMap(ProgressQueue.date) else { continue }
+            // Read again after the request: the user may have watched on the phone meanwhile.
+            guard queue.entries[record.id] == nil, var updated = self.record(record.id) else { continue }
+            let local = updated.item.userData?.lastPlayedDate.flatMap(ProgressQueue.date) ?? .distantPast
+            guard remoteDate > local else { continue }
+            updated.item.userData = remote
+            save(updated)
+        }
+    }
+
     /// Downloads from before the language rule (or a language the user dropped) keep only the
     /// subtitle files in the user's languages; the others are deleted with their tracks. The car
     /// mirrors what the phone holds, so it follows.
@@ -193,6 +210,9 @@ final class Downloads {
         }
     }
 
+    /// The tracks the downloaded file doesn't carry: all of them for a copy (picture ones too, the
+    /// ones the server has extracted, or a film with only PGS has none), the external text ones for
+    /// an original.
     /// Only the user's languages (`SubtitleLanguages`): a remux can carry dozens of tracks, and each
     /// picture one is ~30 MB.
     static func subtitlesToFetch(_ source: MediaSourceInfo, isCopy: Bool, languages: Set<String> = []) -> [(index: Int, picture: Bool)] {
@@ -344,6 +364,7 @@ final class Downloads {
             record.timelineOffset = -info.start
             record.receivedBytes = size
             record.status = .done
+            record.finished = Date()
             save(record)
             PlayerLog.network(String(format: "Download: %@ done, %lld MB, starts at %.2f s", id, size / 1_000_000, info.start))
         } catch {
@@ -468,6 +489,7 @@ final class Downloads {
         do { store.subtitleLanguage = try await server.subtitleLanguagePreference() } catch {}   // offline: keep the last one
         pruneSubtitles()
         let settled = await queue.flush(to: server)
+        await refreshProgress(server)
         let sent = await takeSent(server)
         await fetchMissingPosters(server)
         for (id, watched) in settled where watched {

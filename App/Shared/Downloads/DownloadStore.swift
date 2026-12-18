@@ -26,6 +26,8 @@ struct DownloadRecord: Codable, Equatable, Identifiable, Sendable {
     var timelineOffset: Double = 0
     var attempts = 0
     var added = Date()
+    /// When the file finished arriving (nil for downloads from before this was kept).
+    var finished: Date?
 
     var id: String { item.id }
     var source: MediaSourceInfo? { item.mediaSources?.first }

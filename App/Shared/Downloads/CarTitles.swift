@@ -3,16 +3,48 @@ import Foundation
 import JellyfinKit
 
 /// The phone's finished downloads as the car box is told about them: the catalog entry and the
-/// files, named as in the car. The rank orders sending: each series' next unwatched downloaded
-/// episode first, then titles started and not finished, then the rest.
+/// files, named as in the car, and the order they go in (see `make`).
 enum CarTitles {
+    /// The phone's finished downloads in sending order (`rank` is the position): titles in
+    /// progress (most recently watched first), then each series' next unwatched episode, then the
+    /// rest, newest download first. A title tapped Play on the car goes ahead of all of them
+    /// (`CarPlan`).
     static func make(_ records: [DownloadRecord], store: DownloadStore,
                      probe: (URL) throws -> (start: Double, duration: Double?)) -> [CarTitle] {
         let done = records.filter(\.isDone)
         let nextUp = nextUnwatchedEpisodes(done)
-        return done.compactMap { record in
-            title(record, store: store, probe: probe, rank: rank(record, nextUp: nextUp))
+        let ordered = done.sorted { a, b in
+            let (ga, gb) = (group(a, nextUp: nextUp), group(b, nextUp: nextUp))
+            if ga != gb { return ga < gb }
+            // Ties fall back to the id, so the order doesn't change from one sync to the next.
+            switch ga {
+            case 0:
+                let (la, lb) = (lastPlayed(a) ?? .distantPast, lastPlayed(b) ?? .distantPast)
+                return la != lb ? la > lb : a.id < b.id
+            case 1:
+                return (a.item.seriesName ?? "", a.item.parentIndexNumber ?? 0, a.item.indexNumber ?? 0, a.id)
+                     < (b.item.seriesName ?? "", b.item.parentIndexNumber ?? 0, b.item.indexNumber ?? 0, b.id)
+            default:
+                let (fa, fb) = (a.finished ?? a.added, b.finished ?? b.added)
+                return fa != fb ? fa > fb : a.id < b.id
+            }
         }
+        return ordered.enumerated().compactMap { index, record in
+            title(record, store: store, probe: probe, rank: index)
+        }
+    }
+
+    /// 0: in progress; 1: a series' next unwatched episode; 2: the rest.
+    static func group(_ record: DownloadRecord, nextUp: Set<String>) -> Int {
+        let data = record.item.userData
+        if data?.played != true, (data?.playbackPositionTicks ?? 0) > 0 { return 0 }
+        if nextUp.contains(record.id) { return 1 }
+        return 2
+    }
+
+    static func lastPlayed(_ record: DownloadRecord) -> Date? {
+        guard let text = record.item.userData?.lastPlayedDate else { return nil }
+        return ProgressQueue.date(text)
     }
 
     static func title(_ record: DownloadRecord, store: DownloadStore,
@@ -49,16 +81,12 @@ enum CarTitles {
             year: item.productionYear, series: item.seriesName, season: item.parentIndexNumber, episode: item.indexNumber,
             runtimeMs: max(runtimeMs, 0), video: CarFileRef(name: videoName, size: videoSize), subs: subtitleRefs,
             poster: poster.map { CarFileRef(name: $0.name, size: $0.size) }, progressive: progressive,
-            resumeMs: max(0, (item.userData?.playbackPositionTicks ?? 0) / 10_000), played: item.userData?.played == true)
+            resumeMs: max(0, (item.userData?.playbackPositionTicks ?? 0) / 10_000), played: item.userData?.played == true,
+            addedAt: Int64(((record.finished ?? record.added).timeIntervalSince1970 * 1000).rounded()),
+            lastPlayedAt: lastPlayed(record).map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) },
+            seriesId: item.type == .episode ? item.seriesId : nil)
         return CarTitle(item: catalogItem, video: CarLocalFile(name: videoName, size: videoSize, url: videoURL),
                         subtitles: subtitles, poster: poster, rank: rank)
-    }
-
-    static func rank(_ record: DownloadRecord, nextUp: Set<String>) -> Int {
-        if nextUp.contains(record.id) { return 0 }
-        let data = record.item.userData
-        if data?.played != true, (data?.playbackPositionTicks ?? 0) > 0 { return 1 }
-        return 2
     }
 
     /// Each series' first downloaded episode not yet watched, by season and episode.

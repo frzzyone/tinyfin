@@ -43,3 +43,4 @@ Section 1 needs no Xcode (Swift package tests); the rest needs Xcode on this Mac
 - [ ] 6.4 Playback on the box (box side, tinybox): titles in the car don't play yet
 - [x] 6.5 Resume (contract v1.2): `partial` in /v1/files, Content-Range PUTs from a slice of the rest, 409 offset/size; leftovers dropped on a foreground launch, ledger paths relative, no PUT unless the file is the planned size; verify with CarSync tests against the stub (cut at 5 MB, resumed) and on the simulator (cut at 10 MB, the remaining 24.6 MB sent)
 - [ ] 6.6 In the car with the box on v1.2: a film cut off by turning the car off resumes, and titles play
+- [x] 6.7 "Always something to watch" (with the box's Up next work): sending order in progress → next episodes → newest; catalog v1.3 `addedAt`/`lastPlayedAt`/`seriesId`; positions refreshed from Jellyfin (at most every 15 minutes); "Queued for car"; the Shortcuts tip; reviewed (Fable) and the findings fixed

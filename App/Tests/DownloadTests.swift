@@ -376,7 +376,9 @@ final class DownloadsTests: XCTestCase {
         func resumeItems(limit: Int) async throws -> [BaseItem] { [] }
         func endEncoding(playSessionId: String) async throws { ended.append(playSessionId) }
         func userData(itemId: String) async throws -> UserItemData? { userData[itemId] }
+        var failUpdates = false
         func updateUserData(_ itemId: String, positionSeconds: Double, played: Bool, lastPlayed: Date) async throws -> UserItemData {
+            if failUpdates { throw JellyfinError.network("offline") }
             updates.append(itemId)
             return UserItemData(played: played)
         }
@@ -680,6 +682,53 @@ final class DownloadsTests: XCTestCase {
         server.subtitleLanguage = nil
         await downloads.sync()
         XCTAssertFalse(downloads.subtitleLanguages.contains("ger"), "unset in Jellyfin: gone here too")
+    }
+
+    func testViewingElsewhereMovesTheDownloadsResumePoint() async throws {
+        let tv = film("finch", bitrate: 4_000_000), phone = film("dune", bitrate: 4_000_000), stale = film("silo", bitrate: 4_000_000)
+        for item in [tv, phone, stale] { server.streams[item.id] = stream(item, copy: false) }
+        let downloads = makeDownloads()
+        for item in [tv, phone, stale] { await downloads.download(item) }
+        for id in ["finch", "dune", "silo"] { try await finish(downloads, id) }
+        // Watched on the TV since: newer on the server.
+        server.userData["finch"] = UserItemData(playbackPositionTicks: Ticks.from(seconds: 400), played: false,
+                                                lastPlayedDate: "2099-01-01T10:00:00.0000000Z")
+        // Watched on the phone and not sent yet: the phone's stays (played on the reloaded instance below).
+        server.userData["dune"] = UserItemData(playbackPositionTicks: Ticks.from(seconds: 5), played: false,
+                                               lastPlayedDate: "2001-01-01T10:00:00.0000000Z")
+        server.failUpdates = true
+        // Older on the server than on the download (with nothing waiting to be sent): the download's stays.
+        var silo = try XCTUnwrap(downloads.record("silo"))
+        silo.item.userData = UserItemData(playbackPositionTicks: Ticks.from(seconds: 300), lastPlayedDate: "2030-01-01T00:00:00.0000000Z")
+        try downloads.store.save(silo)
+        let reloaded = Downloads(store: downloads.store, server: { [server] in server }, probe: { _ in (0, nil) })
+        reloaded.preferredLanguages = { [] }
+        reloaded.played("dune", position: 120, stopped: false)
+        server.userData["silo"] = UserItemData(playbackPositionTicks: Ticks.from(seconds: 10), lastPlayedDate: "2001-01-01T00:00:00.0000000Z")
+        await reloaded.sync()
+        XCTAssertEqual(reloaded.record("finch")?.item.userData?.playbackPositionTicks, Ticks.from(seconds: 400))
+        XCTAssertEqual(reloaded.record("dune")?.item.userData?.playbackPositionTicks, Ticks.from(seconds: 120))
+        XCTAssertEqual(reloaded.record("silo")?.item.userData?.playbackPositionTicks, Ticks.from(seconds: 300))
+
+        // Not again within 15 minutes.
+        server.userData["silo"] = UserItemData(playbackPositionTicks: Ticks.from(seconds: 900), lastPlayedDate: "2099-01-01T00:00:00.0000000Z")
+        await reloaded.sync()
+        XCTAssertEqual(reloaded.record("silo")?.item.userData?.playbackPositionTicks, Ticks.from(seconds: 300))
+    }
+
+    func testAFinishedDownloadKnowsWhen() async throws {
+        let item = film("finch", bitrate: 4_000_000)
+        server.streams["finch"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        XCTAssertNil(downloads.record("finch")?.finished)
+        let before = Date()
+        try await finish(downloads, "finch")
+        let finished = try XCTUnwrap(downloads.record("finch")?.finished)
+        XCTAssertGreaterThanOrEqual(finished, before.addingTimeInterval(-1))
+        // A record from before this was kept still reads.
+        let old = Data(#"{"item":{"id":"x","name":"x"},"kind":"user","status":{"done":{}},"isCopy":false,"mediaFile":"media.mkv","expectedBytes":1,"receivedBytes":1,"timelineOffset":0,"attempts":0,"added":0}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(DownloadRecord.self, from: old).finished)
     }
 
     func testOldDownloadsKeepOnlyTheUsersSubtitles() async throws {

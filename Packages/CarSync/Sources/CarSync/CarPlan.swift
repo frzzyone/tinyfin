@@ -13,8 +13,8 @@ public struct CarLocalFile: Equatable, Sendable {
     }
 }
 
-/// A finished download as the car sees it. `rank` orders sending: lower first (Next up episodes,
-/// then films started on the phone, then the rest).
+/// A finished download as the car sees it. `rank` orders sending, lower first (the phone sets it:
+/// titles in progress, then next episodes, then the newest downloads).
 public struct CarTitle: Equatable, Sendable {
     public var item: CarCatalogItem
     public var video: CarLocalFile
@@ -154,7 +154,7 @@ public struct CarPlan: Equatable, Sendable {
         }
         plan.deletes = deletes.map(\.path)
 
-        // Sending order: wants (newest first), then rank, smaller video first among equals.
+        // Sending order: wants (newest first), then rank (smaller video first if ranks are equal).
         let wantOrder = Dictionary(input.wants.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let ordered = input.titles.sorted {
             switch (wantOrder[$0.itemId], wantOrder[$1.itemId]) {

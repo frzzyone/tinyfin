@@ -116,11 +116,18 @@ public struct CarCatalogItem: Codable, Equatable, Sendable {
     public var progressive: Bool
     public var resumeMs: Int64
     public var played: Bool
+    /// v1.3, optional: when the download finished (epoch ms), for "newest first".
+    public var addedAt: Int64?
+    /// v1.3, optional: when the title was last watched anywhere the phone knows of (epoch ms).
+    public var lastPlayedAt: Int64?
+    /// v1.3, optional, episodes only: the Jellyfin series id, to group episodes by series.
+    public var seriesId: String?
 
     public init(itemId: String, kind: Kind, title: String, year: Int? = nil, series: String? = nil,
                 season: Int? = nil, episode: Int? = nil, runtimeMs: Int64, video: CarFileRef,
                 subs: [CarSubtitleRef] = [], poster: CarFileRef? = nil, progressive: Bool = true,
-                resumeMs: Int64 = 0, played: Bool = false) {
+                resumeMs: Int64 = 0, played: Bool = false, addedAt: Int64? = nil, lastPlayedAt: Int64? = nil,
+                seriesId: String? = nil) {
         self.itemId = itemId
         self.kind = kind
         self.title = title
@@ -135,6 +142,9 @@ public struct CarCatalogItem: Codable, Equatable, Sendable {
         self.progressive = progressive
         self.resumeMs = resumeMs
         self.played = played
+        self.addedAt = addedAt
+        self.lastPlayedAt = lastPlayedAt
+        self.seriesId = seriesId
     }
 }
 
