@@ -11,6 +11,7 @@ and GET /local/state → {catalog, files: {path: size}, ackedSeq, putCount}.
 """
 import http.server
 import json
+import os
 import re
 import socketserver
 import sys
@@ -228,6 +229,16 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
+def exit_with_parent():
+    # A test that never stops this stub (Linux XCTest doesn't always release it) mustn't leave it
+    # running: an orphan holding the test run's output keeps `swift test` waiting forever.
+    parent = os.getppid()
+    while os.getppid() == parent:
+        time.sleep(0.5)
+    os._exit(0)
+
+
+threading.Thread(target=exit_with_parent, daemon=True).start()
 server = Server(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 0), Handler)
 print(server.server_address[1], flush=True)
 server.serve_forever()
