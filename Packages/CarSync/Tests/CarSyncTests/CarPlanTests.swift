@@ -80,6 +80,19 @@ final class CarPlanTests: XCTestCase {
         XCTAssertEqual(result.uploads.prefix(3).map(\.file.name), ["poster.jpg", "sub.3.vie.srt", "video.ts"])
     }
 
+    func testAKeptPartialResumesAndCountsOnlyTheRest() {
+        let a = title("a", video: 10 * gb)
+        let path = "\(a.itemId)/video.ts"
+        let resumed = CarPlan.make(.init(titles: [a], carFiles: [], partials: [CarPartialFile(path: path, received: 8 * gb, total: 10 * gb)],
+                                         info: info(free: 8 * gb), account: account, carAccount: account))
+        XCTAssertEqual(videos(resumed).first?.offset, 8 * gb)
+        XCTAssertTrue(resumed.waitingForSpace.isEmpty, "only the 2 GB still to come must fit")
+
+        let otherTotal = CarPlan.make(.init(titles: [a], carFiles: [], partials: [CarPartialFile(path: path, received: 8 * gb, total: 9 * gb)],
+                                            info: info(), account: account, carAccount: account))
+        XCTAssertEqual(videos(otherTotal).first?.offset, 0, "a partial of another file starts over")
+    }
+
     func testLargeFilesAreMarked() {
         let a = title("a", video: 20 << 20, subs: ["sub.4.eng.sup"])
         let uploads = plan([a]).uploads

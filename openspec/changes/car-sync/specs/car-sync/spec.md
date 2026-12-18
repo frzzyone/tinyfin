@@ -130,6 +130,20 @@ full, before or after receiving a file, SHALL stop the queue and show "Car box i
 - **WHEN** a sync runs while videos from an earlier sync are still queued
 - **THEN** those videos are not queued again
 
+### Requirement: Resume a large file cut short
+A large file (16 MB or more) whose upload was cut short (the car turned off, the Wi-Fi dropped, the
+app left the foreground, or a tapped title took its place) SHALL go on from the bytes the car kept,
+not from the start, when the car reports them and they belong to the same file. A file SHALL only
+ever be sent whole or as such a remainder: never with a body that isn't the file.
+
+#### Scenario: Car turned off mid-film
+- **WHEN** 3 GB of a 5 GB film had arrived when the car turned off, and the phone syncs with it again
+- **THEN** only the remaining 2 GB are sent
+
+#### Scenario: Leftovers from an earlier version
+- **WHEN** the app opens on screen with uploads queued by an earlier launch
+- **THEN** they are dropped and queued afresh, resuming what the car kept
+
 ### Requirement: Play in the car before it has arrived
 A title tapped Play on the car that isn't complete there SHALL be sent next whenever the app is
 awake (in the foreground, or running the Sync to Car intent), ahead of every other title's files,

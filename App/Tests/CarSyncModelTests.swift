@@ -192,6 +192,18 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(relaunched.titleState(downloads.record(hex("finch"))!), .inCar)
     }
 
+    func testWhatTheBoxKeptIsResumed() async throws {
+        let (model, _) = try makeModel(["finch"])
+        model.transfer = nil
+        await pair(model)
+        model.transfer = transfer
+        let path = "\(hex("finch"))/video.ts"
+        try await box.set(["partial": [path: [1000, 2048]]])
+        transfer.enqueued = []
+        await model.sync(interactive: true)
+        XCTAssertEqual(transfer.enqueued.first { $0.path == path }?.offset, 1000)
+    }
+
     func testHeadlineSaysWhatKeepsTitlesOut() async throws {
         let (model, downloads) = try makeModel(["finch"])
         model.transfer = nil

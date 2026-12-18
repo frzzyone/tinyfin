@@ -19,6 +19,10 @@ public enum CarError: Error, Equatable, Sendable {
     case locked
     /// The upload lost to a newer one of the same path, or to a DELETE.
     case incomplete
+    /// A resume that doesn't match what the box holds: start again from `received`.
+    case offset(received: Int64)
+    /// The file isn't the size the catalog gives for it.
+    case size(expected: Int64?)
     case notFound
     case status(Int, String?)
     /// No answer, or the connection broke: the only kind worth retrying.
@@ -106,7 +110,12 @@ public struct CarClient: Sendable {
     }
 
     public func files() async throws -> [CarFile] {
-        try await json(CarFileList.self, "GET", "v1/files").files
+        try await fileList().files
+    }
+
+    /// The finished files and the large uploads that can be resumed.
+    public func fileList() async throws -> CarFileList {
+        try await json(CarFileList.self, "GET", "v1/files")
     }
 
     public func putCatalog(_ catalog: CarCatalog) async throws {
@@ -138,10 +147,12 @@ public struct CarClient: Sendable {
         _ = try await send("POST", "v1/played/ack", body: JSONEncoder().encode(CarPlayedAck(upToSeq: upToSeq)))
     }
 
-    /// The request for a video PUT in a background session (the body comes from the file).
-    public func request(forUploadOf path: String, size: Int64) -> URLRequest {
+    /// The request for a PUT whose body comes from a file: the whole file of `size` bytes, or with
+    /// `offset` > 0 its remainder, as a resume (`Content-Range: bytes offset-(size-1)/size`).
+    public func request(forUploadOf path: String, size: Int64, offset: Int64 = 0) -> URLRequest {
         var request = makeRequest("PUT", "v1/files/" + path, timeout: 120)
-        request.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        request.setValue(String(size - offset), forHTTPHeaderField: "Content-Length")
+        if offset > 0 { request.setValue("bytes \(offset)-\(size - 1)/\(size)", forHTTPHeaderField: "Content-Range") }
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         return request
     }
@@ -208,6 +219,8 @@ public struct CarClient: Sendable {
         case (401, _): return .unauthorized
         case (507, _): return .full(freeBytes: decoded?.freeBytes)
         case (409, CarContract.openAppError): return .openApp
+        case (409, CarContract.offsetError): return .offset(received: decoded?.received ?? 0)
+        case (409, CarContract.sizeError): return .size(expected: decoded?.expected)
         case (409, _): return .playing
         case (403, _): return .badCode
         case (410, _): return .codeExpired

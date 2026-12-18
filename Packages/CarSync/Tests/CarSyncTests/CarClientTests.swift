@@ -204,6 +204,57 @@ final class CarClientTests: XCTestCase {
         }
     }
 
+    /// Contract v1.2: a large upload cut short is kept and listed, and the rest resumes onto it.
+    func testResumeAfterACutOffUpload() async throws {
+        let stub = try CarBoxStub()
+        let client = try await paired(stub)
+        let path = "\(itemId)/video.ts"
+        let size = 20 << 20
+        let body = Data((0..<size).map { UInt8($0 % 251) })
+        try await stub.set(["dropAt": 5 << 20])
+        do { try await client.upload(body, to: path); XCTFail("the stub cut it off") } catch {
+            guard case .connection? = error as? CarError else { return XCTFail("\(error)") }
+        }
+        let list = try await client.fileList()
+        XCTAssertTrue(list.files.isEmpty)
+        XCTAssertEqual(list.partial, [CarPartialFile(path: path, received: 5 << 20, total: Int64(size))])
+
+        // A resume from the wrong place is refused with where to start.
+        let wrong = try await send(client.request(forUploadOf: path, size: Int64(size), offset: 1 << 20), body: body.suffix(from: 1 << 20))
+        XCTAssertEqual(wrong, .offset(received: 5 << 20))
+
+        // The rest, from the right place.
+        let rest = try await send(client.request(forUploadOf: path, size: Int64(size), offset: 5 << 20), body: body.suffix(from: 5 << 20))
+        XCTAssertNil(rest)
+        let after = try await client.fileList()
+        XCTAssertEqual(after.files, [CarFile(path: path, size: Int64(size))])
+        XCTAssertEqual(after.partial ?? [], [])
+    }
+
+    func testAVideoOfTheWrongSizeIsRefused() async throws {
+        let stub = try CarBoxStub()
+        let client = try await paired(stub)
+        try await client.putCatalog(CarCatalog(serverId: "s", userId: "u", items: [
+            CarCatalogItem(itemId: itemId, kind: .movie, title: "Film", runtimeMs: 1, video: CarFileRef(name: "video.ts", size: 100)),
+        ]))
+        do { try await client.upload(Data(), to: "\(itemId)/video.ts"); XCTFail("an empty video") } catch {
+            XCTAssertEqual(error as? CarError, .size(expected: 100))
+        }
+    }
+
+    /// Sends one request with a body and returns the box's verdict (nil for success).
+    private func send(_ request: URLRequest, body: Data) async throws -> CarError? {
+        try await withCheckedThrowingContinuation { continuation in
+            URLSession.shared.uploadTask(with: request, from: body) { data, response, error in
+                if let http = response as? HTTPURLResponse {
+                    continuation.resume(returning: CarClient.outcome(status: http.statusCode, body: data))
+                } else {
+                    continuation.resume(throwing: error ?? CarError.badResponse)
+                }
+            }.resume()
+        }
+    }
+
     func testOutcomes() {
         func body(_ code: String) -> Data { Data(#"{"error":"\#(code)","message":"m"}"#.utf8) }
         XCTAssertNil(CarClient.outcome(status: 201, body: nil))
@@ -211,6 +262,8 @@ final class CarClientTests: XCTestCase {
         XCTAssertEqual(CarClient.outcome(status: 400, body: body("incomplete")), .incomplete)
         XCTAssertEqual(CarClient.outcome(status: 507, body: Data(#"{"error":"full","freeBytes":7}"#.utf8)), .full(freeBytes: 7))
         XCTAssertEqual(CarClient.outcome(status: 409, body: body("playing")), .playing)
+        XCTAssertEqual(CarClient.outcome(status: 409, body: Data(#"{"error":"offset","received":42}"#.utf8)), .offset(received: 42))
+        XCTAssertEqual(CarClient.outcome(status: 409, body: Data(#"{"error":"size","expected":7}"#.utf8)), .size(expected: 7))
         XCTAssertEqual(CarClient.outcome(status: 401, body: nil), .unauthorized)
         XCTAssertEqual(CarClient.outcome(status: 500, body: nil), .status(500, nil))
     }
@@ -222,5 +275,22 @@ final class CarClientTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "http://172.20.10.2:8765/v1/files/\(itemId)/video.ts")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t")
         XCTAssertEqual(request.timeoutInterval, 120)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Content-Range"))
+
+        let resume = CarClient(baseURL: CarClient.baseURL(host: "172.20.10.2"), token: "t")
+            .request(forUploadOf: "\(itemId)/video.ts", size: 100, offset: 40)
+        XCTAssertEqual(resume.value(forHTTPHeaderField: "Content-Range"), "bytes 40-99/100")
+        XCTAssertEqual(resume.value(forHTTPHeaderField: "Content-Length"), "60")
+    }
+
+    func testSliceIsTheRestOfTheFile() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("slice-src-\(UUID().uuidString)")
+        let slice = FileManager.default.temporaryDirectory.appendingPathComponent("slice-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: slice) }
+        let data = Data((0..<(20 << 20)).map { UInt8($0 % 249) })
+        try data.write(to: source)
+        try CarSlice.make(from: source, offset: 7 << 20, to: slice)
+        XCTAssertEqual(try Data(contentsOf: slice), data.suffix(from: 7 << 20))
+        XCTAssertThrowsError(try CarSlice.make(from: source, offset: Int64(data.count), to: slice))
     }
 }

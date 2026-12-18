@@ -142,7 +142,8 @@ final class CarSyncModel {
 
     private func sync(_ client: CarClient, info: CarInfo, account: CarAccount, interactive: Bool,
                       confirmRemoval: Bool, replace: Bool) async throws {
-        var files = try await client.files()
+        let listing = try await client.fileList()
+        var files = listing.files
         // What was watched in the car: kept on the phone first, then the car is told it's had.
         let events = try await client.played().sorted { $0.seq < $1.seq }
         if let last = events.last {
@@ -153,7 +154,8 @@ final class CarSyncModel {
         let queued = await transfer?.queued() ?? [:]
         let titles = CarTitles.make(downloads.records, store: downloads.store, probe: downloads.probe)
         let carAccount = (defaults.data(forKey: Key.account(info.boxId))).flatMap { try? JSONDecoder().decode(CarAccount.self, from: $0) }
-        let plan = CarPlan.make(.init(titles: titles, carFiles: files, info: info, removals: Set(downloads.store.carRemovals),
+        let plan = CarPlan.make(.init(titles: titles, carFiles: files, partials: listing.partial ?? [], info: info,
+                                      removals: Set(downloads.store.carRemovals),
                                       wants: wants, queued: queued, account: account, carAccount: carAccount,
                                       removalConfirmed: confirmRemoval, replace: replace))
         switch plan.stop {
@@ -324,6 +326,7 @@ final class CarSyncModel {
     static func describe(_ error: CarError) -> String {
         switch error {
         case .playing: return "Playing in the car"
+        case .size: return "Its file isn't the expected size"
         case .connection: return "The car went out of reach"
         default: return "Couldn't send"
         }

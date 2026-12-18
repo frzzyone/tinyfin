@@ -260,3 +260,28 @@ Not in v1: resumable uploads, Bonjour, HEAD, streaming from Jellyfin, ASS stylin
 - The box drops an idle kept-alive connection after 15 s. The phone copes as it is: an upload that
   hits a dropped connection retries (up to 3 times); a sync call that hits one ends that sync, and
   the next sync starts fresh.
+
+### Contract v1.2: resume (agreed 2026-12-18; box owner: the "tinybox" desktop session)
+
+- The box keeps a `.part` only for large uploads (≥16 MB) that end short, abort, time out, or are
+  aborted by a newer large PUT. Small files always restart.
+- GET /v1/files adds a top-level `"partial": [{"path","received","total"}]`; `"files"` is unchanged.
+- Resume: PUT with `Content-Range: bytes S-(T-1)/T` and Content-Length = T−S. The box appends when
+  the `.part` holds exactly S bytes of a T-byte file, and answers 201 at T; otherwise 409
+  `{"error":"offset","received":N}` (N = 0 when T differs), with Connection: close.
+- The 507 check counts T−S. "Already here" (200) means the final file is T bytes.
+- A video PUT whose total isn't the catalog's video size: 409 `{"error":"size","expected":N}`.
+- A PUT without Content-Range behaves as before. DELETE removes the `.part` too. At start-up the box
+  drops `.part` files whose item isn't in the catalog or untouched for 7 days.
+
+Phone side: the sync passes `partial` to `CarPlan`, which sets each upload's `offset`. Background
+uploads can only send whole files, so `CarUploadManager` copies the rest to a slice in Caches
+(`CarSlice`) and PUTs that; with no room for it, it sends the whole file. A connection error, a
+move between foreground and background, or a tapped title asks the box for `partial` again and
+resumes; a 409 offset restarts at the box's `received`.
+
+The 0-byte PUTs seen in the car (box trace, 1.5.1 (30)): background tasks queued by build 29 (stuck
+without cellular) outlived the update, pointing at files by absolute path; a task whose file can't
+be read sends an empty body, and the box took it as the whole video, so nothing played. Now an app
+opened on screen drops leftover tasks, the ledger keeps paths relative to Application Support, and
+no task starts unless the file on disk is the planned size.

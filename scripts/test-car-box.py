@@ -6,6 +6,7 @@ Test controls (no token): POST /local/set with a JSON object of any of
   freeBytes, reserveBytes, foreground, playing (list of paths), want (list of item ids),
   events (list of played events), fullAtEnd (bool: answer 507 after reading a PUT's body),
   slowPut (seconds to wait after each 1 MB of a PUT's body, to watch Sending in the app),
+  dropAt (bytes: the next large PUT is cut off there, as a lost connection, its .part kept),
   token (set the paired token directly)
 and GET /local/state → {catalog, files: {path: size}, ackedSeq, putCount}.
 """
@@ -39,7 +40,11 @@ state = {
     "fullAtEnd": False,
     "putCount": 0,
     "slowPut": 0,
+    "dropAt": None,
+    "partial": {},
 }
+LARGE = 16 << 20
+RANGE_RE = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -95,12 +100,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         "paired": state["token"] is not None})
             if path == "/local/state":
                 return self.reply(200, {"catalog": state["catalog"], "files": state["files"],
-                                        "ackedSeq": state["ackedSeq"], "putCount": state["putCount"]})
+                                        "ackedSeq": state["ackedSeq"], "putCount": state["putCount"],
+                                        "partial": state["partial"]})
             if not self.authorized():
                 return self.error(401, "unauthorized")
             if path == "/v1/files":
                 return self.reply(200, {"files": [{"path": p, "size": s, "playing": p in state["playing"]}
-                                                  for p, s in sorted(state["files"].items())]})
+                                                  for p, s in sorted(state["files"].items())],
+                                        "partial": [{"path": p, "received": r, "total": t}
+                                                    for p, (r, t) in sorted(state["partial"].items())]})
             if path == "/v1/want":
                 listed = {i["itemId"] for i in (state["catalog"] or {}).get("items", [])}
                 return self.reply(200, {"itemIds": [i for i in state["want"] if i in listed]})
@@ -164,17 +172,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.error(404, "not_found")
         file = path[len("/v1/files/"):]
         n = self.length()
+        if os.environ.get("CAR_BOX_LOG"):
+            with open(os.environ["CAR_BOX_LOG"], "a") as log:
+                log.write(f"{time.time():.3f} PUT {file} len={n} range={self.headers.get('Content-Range')}\n")
+        start, total = 0, n
+        match = RANGE_RE.match(self.headers.get("Content-Range") or "")
+        if match:
+            start, total = int(match.group(1)), int(match.group(3))
         early = None
         with lock:
+            expected = None
+            for item in (state["catalog"] or {}).get("items", []):
+                if file == item.get("itemId", "") + "/" + item.get("video", {}).get("name", ""):
+                    expected = item["video"].get("size")
+            held = state["partial"].get(file)
             if not self.authorized():
                 early = (401, "unauthorized", {})
             elif not PATH_RE.match(file) or file.endswith(".part"):
                 early = (400, "bad_path", {})
             elif n is None:
                 early = (411, "length_required", {})
+            elif expected is not None and total != expected:
+                early = (409, "size", {"expected": expected})
+            elif match and (held is None or held[1] != total or held[0] != start):
+                early = (409, "offset", {"received": held[0] if held and held[1] == total else 0})
             elif state["freeBytes"] - n < state["reserveBytes"]:
                 early = (507, "full", {"freeBytes": state["freeBytes"]})
-            elif state["files"].get(file) == n:
+            elif state["files"].get(file) == total:
                 early = (200, None, {})
             elif file in state["playing"]:
                 early = (409, "playing", {})
@@ -187,9 +211,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.error(status, code, **extra)
             self.drain(n or 0)
             return
+        drop = None
+        with lock:
+            if total >= LARGE and state["dropAt"] is not None:
+                drop, state["dropAt"] = state["dropAt"], None
         received = 0
         while received < n:
-            chunk = self.rfile.read(min(n - received, 1 << 20))
+            if drop is not None and start + received >= drop:
+                break
+            chunk = self.rfile.read(min(n - received, 1 << 20, (drop - start - received) if drop is not None else 1 << 20))
             if not chunk:
                 break
             received += len(chunk)
@@ -198,12 +228,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with lock:
             state["putCount"] += 1
             if received != n:
+                if total >= LARGE:
+                    state["partial"][file] = (start + received, total)
+                else:
+                    state["partial"].pop(file, None)
+                if drop is not None:
+                    self.close_connection = True
+                    self.connection.close()   # as a lost connection: no answer
+                    return
                 return self.error(400, "incomplete")
             if state["fullAtEnd"]:
                 return self.error(507, "full", freeBytes=0)
+            state["partial"].pop(file, None)
             old = state["files"].get(file, 0)
-            state["files"][file] = n
-            state["freeBytes"] -= n - old
+            state["files"][file] = total
+            state["freeBytes"] -= total - old
         self.reply(201)
 
     def do_DELETE(self):
@@ -213,8 +252,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.error(401, "unauthorized")
             if file in state["playing"]:
                 return self.error(409, "playing")
+            had_part = state["partial"].pop(file, None) is not None
             if file not in state["files"]:
-                return self.error(404, "not_found")
+                return self.reply(204) if had_part else self.error(404, "not_found")
             state["freeBytes"] += state["files"].pop(file)
         self.reply(204)
 

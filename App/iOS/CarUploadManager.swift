@@ -5,11 +5,12 @@ import UIKit
 
 /// The iPhone's `CarUploadTransfer`. Two lanes: large files (videos, big picture subtitles) one at a
 /// time, as the box takes one large upload at a time; small ones (posters, subtitles) a few at once.
-/// While the app is open they go through ordinary sessions: the first car tests showed background
-/// uploads never reaching the box, while ordinary requests did. When the app leaves the foreground,
-/// what's left moves to background sessions (allowed on any network: the box is on a local Wi-Fi
-/// or the hotspot, and a background session told "no cellular" waited forever there), and back
-/// when it returns. What is queued is written down (`car-uploads.json`) for retries and reordering.
+/// While the app is open they go through ordinary sessions; when it leaves the foreground, what's
+/// left moves to background sessions (allowed on any network: the box is on a local Wi-Fi or the
+/// hotspot, and a background session told "no cellular" waited forever there), and back when it
+/// returns. A large upload cut short resumes where the box got to (contract v1.2): background
+/// uploads can only send whole files, so the rest of the file is copied to a slice first.
+/// What is queued is written down (`car-uploads.json`) for retries and reordering.
 final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegate, @unchecked Sendable {
     static let shared = CarUploadManager()
     static let largeIdentifier = "app.tinyjellyfin.Tinyfin.car"
@@ -24,8 +25,12 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     struct Entry: Codable, Equatable {
         var itemId: String
         var path: String
-        var file: URL
+        /// The file's path inside Application Support: the app's container can move on an update,
+        /// and a task given a path that no longer exists sends an empty body.
+        var file: String
         var size: Int64
+        /// Where the upload starts: the bytes the box already holds.
+        var offset: Int64 = 0
         var attempts = 1
         var isLarge: Bool { size >= CarUpload.largeBytes }
     }
@@ -35,10 +40,11 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     private var entries: [Entry]
     private var bodies: [Int: Data] = [:]
     private var lastProgress: [String: Date] = [:]
-    /// When each upload's body started going out, and how much had gone then (a resumed task
-    /// counts from where it picked up), for the rate.
+    /// When each upload's body started going out, and how much had gone then, for the rate.
     private var started: [String: (date: Date, bytes: Int64)] = [:]
     private let ledger: URL
+    private let support: URL
+    private let slices: URL
     /// The paired box, as of the last sync. Not written down: the token stays in the Keychain, and
     /// after a relaunch the next sync hands its client over again.
     private var client: CarClient?
@@ -65,43 +71,25 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
 
     private var allSessions: [URLSession] { [liveLarge, liveSmall, large, small] }
 
-    /// The app came to the foreground or left it: what's still to send moves to the other sessions.
-    /// Moving restarts a file (the box has no resume), so it happens only on the switch.
-    func setForeground(_ isForeground: Bool) {
-        let changed: Bool = lock.withLock {
-            defer { foreground = isForeground }
-            return foreground != isForeground
-        }
-        guard changed else { return }
-        let from = isForeground ? [large, small] : [liveLarge, liveSmall]
-        Task {
-            var moved: Set<String> = []
-            for session in from {
-                for task in await session.allTasks where task.state != .completed {
-                    if let path = task.taskDescription { moved.insert(path) }
-                    task.cancel()   // its cancellation is ignored; it starts again below
-                }
-            }
-            let entries = lock.withLock { self.entries.filter { moved.contains($0.path) } }
-            for entry in entries { start(entry) }
-        }
-    }
-
     override init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         ledger = support.appendingPathComponent("car-uploads.json")
+        slices = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("car-slices", isDirectory: true)
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: ledger))) ?? []
         super.init()
     }
 
-    /// Connects to the sessions and their uploads from earlier launches.
+    /// Connects to the sessions. Opened on screen, it also drops what earlier launches left queued:
+    /// such tasks can point at files the app no longer has, and the sync queues afresh, resuming
+    /// whatever the box kept. Woken in the background, it leaves them to finish.
     @MainActor func activate(_ model: CarSyncModel) {
         self.model = model
-        // Launched in the background (the Sync to Car intent, a session event): background sessions.
-        lock.withLock { foreground = UIApplication.shared.applicationState != .background }
+        let isForeground = UIApplication.shared.applicationState != .background
+        lock.withLock { foreground = isForeground }
         model.transfer = self
         _ = large
         _ = small
+        if isForeground { cancelAll() }
     }
 
     private func save() {
@@ -113,6 +101,18 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         return lock.withLock { entries.first { $0.path == path } }
     }
 
+    private func fileURL(_ entry: Entry) -> URL { support.appendingPathComponent(entry.file) }
+
+    private func relative(_ url: URL) -> String? {
+        let base = support.standardizedFileURL.path + "/"
+        let path = url.standardizedFileURL.path
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : nil
+    }
+
+    private func sliceURL(_ path: String) -> URL {
+        slices.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_") + ".rest")
+    }
+
     // MARK: CarUploadTransfer
 
     func queued() async -> [String: Int64] {
@@ -122,14 +122,16 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             var result: [String: Int64] = [:]
             for task in tasks where task.state != .completed {
                 guard let path = task.taskDescription, let entry = entries.first(where: { $0.path == path }) else { continue }
-                result[path] = max(0, entry.size - task.countOfBytesSent)
+                result[path] = max(0, entry.size - entry.offset - task.countOfBytesSent)
             }
             return result
         }
     }
 
     func enqueue(_ uploads: [CarUpload], client: CarClient) {
-        let new = uploads.map { Entry(itemId: $0.itemId, path: $0.path, file: $0.file.url, size: $0.file.size) }
+        let new = uploads.compactMap { upload in
+            relative(upload.file.url).map { Entry(itemId: upload.itemId, path: upload.path, file: $0, size: upload.file.size, offset: upload.offset) }
+        }
         lock.withLock {
             self.client = client
             entries.removeAll { entry in new.contains { $0.path == entry.path } }
@@ -158,8 +160,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             return entries.filter(\.isLarge)
         }
         guard !order.isEmpty else { return }
-        for task in tasks { task.cancel() }   // their cancellation is ignored: they start again below
-        for entry in order { start(entry) }
+        for task in tasks { task.cancel() }   // their cancellation is ignored: they resume below
+        await restart(order)
     }
 
     func cancelAll() {
@@ -168,16 +170,75 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             save()
         }
         for session in allSessions { session.getAllTasks { $0.forEach { $0.cancel() } } }
+        try? FileManager.default.removeItem(at: slices)
     }
 
-    /// False when there is no client yet (relaunched without a sync since).
+    /// The app came to the foreground or left it: what's still to send moves to the other sessions,
+    /// resuming where the box got to.
+    func setForeground(_ isForeground: Bool) {
+        let changed: Bool = lock.withLock {
+            defer { foreground = isForeground }
+            return foreground != isForeground
+        }
+        guard changed else { return }
+        let from = isForeground ? [large, small] : [liveLarge, liveSmall]
+        Task {
+            var moved: Set<String> = []
+            for session in from {
+                for task in await session.allTasks where task.state != .completed {
+                    if let path = task.taskDescription { moved.insert(path) }
+                    task.cancel()   // its cancellation is ignored; it resumes below
+                }
+            }
+            await restart(lock.withLock { entries.filter { moved.contains($0.path) } })
+        }
+    }
+
+    /// Starts `entries` again, each from what the box kept of it (its `partial`), or from 0.
+    private func restart(_ restarting: [Entry]) async {
+        guard !restarting.isEmpty else { return }
+        let client = lock.withLock { self.client }
+        let partials = (try? await client?.fileList())?.partial ?? []
+        for var entry in restarting {
+            let kept = partials.first { $0.path == entry.path && $0.total == entry.size }
+            entry.offset = kept?.received ?? 0
+            lock.withLock {
+                if let index = entries.firstIndex(where: { $0.path == entry.path }) { entries[index].offset = entry.offset }
+                save()
+            }
+            start(entry)
+        }
+    }
+
+    /// False when it couldn't start (no client yet after a relaunch, or the file isn't what was
+    /// planned: never send a body that isn't the file).
     @discardableResult
     private func start(_ entry: Entry) -> Bool {
         guard let (client, foreground) = lock.withLock({ client.map { ($0, foreground) } }) else { return false }
+        let url = fileURL(entry)
+        let onDisk = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) ?? -1
+        guard onDisk == entry.size, entry.size > 0 else {
+            PlayerLog.network("Car: \(entry.path) not sent: \(onDisk) bytes on the phone, \(entry.size) planned")
+            finish(entry.path, error: .size(expected: entry.size))
+            return false
+        }
+        var offset = entry.offset
+        var body = url
+        if offset > 0 {
+            let slice = sliceURL(entry.path)
+            do {
+                try FileManager.default.createDirectory(at: slices, withIntermediateDirectories: true)
+                try CarSlice.make(from: url, offset: offset, to: slice)
+                body = slice
+            } catch {
+                offset = 0   // no room for the rest of it: send the whole file
+            }
+        }
         let session = entry.isLarge ? (foreground ? liveLarge : large) : (foreground ? liveSmall : small)
-        let task = session.uploadTask(with: client.request(forUploadOf: entry.path, size: entry.size), fromFile: entry.file)
+        let task = session.uploadTask(with: client.request(forUploadOf: entry.path, size: entry.size, offset: offset), fromFile: body)
         task.taskDescription = entry.path
         task.resume()
+        if offset > 0 { PlayerLog.network("Car: \(entry.path) resumes at \(offset) of \(entry.size)") }
         return true
     }
 
@@ -201,7 +262,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             return (true, elapsed > 1 ? Double(totalBytesSent - start.bytes) / elapsed : nil)
         }
         guard due else { return }
-        let fraction = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        // Of the whole file, counting what the box already had.
+        let fraction = Double(entry.offset + totalBytesSent) / Double(entry.size)
         Task { @MainActor in self.model?.uploadProgress(entry.itemId, fraction: fraction, bytesPerSecond: rate) }
     }
 
@@ -209,31 +271,43 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         guard let path = task.taskDescription else { return }
         let body = lock.withLock { bodies.removeValue(forKey: task.taskIdentifier) }
         if let error = error as NSError?, error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
-        var outcome: CarError?
+        try? FileManager.default.removeItem(at: sliceURL(path))
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let answer = status.map { "\($0)" } ?? (error?.localizedDescription ?? "no answer")
         Task { @MainActor in self.model?.noteAnswer(answer) }
-        if let status {
-            outcome = CarClient.outcome(status: status, body: body)
-        } else {
-            // No answer: the connection broke. Try again, a few times.
-            let retry: Entry? = lock.withLock {
-                guard let index = entries.firstIndex(where: { $0.path == path }), entries[index].attempts < Self.maxAttempts else { return nil }
-                entries[index].attempts += 1
-                save()
-                return entries[index]
-            }
-            if let retry, start(retry) { return }
-            outcome = .connection(error?.localizedDescription ?? "no answer")
-        }
-        let start = lock.withLock { started.removeValue(forKey: path) }
-        if let start, let entry = entry(for: task) {
+        let outcome: CarError? = status.flatMap { CarClient.outcome(status: $0, body: body) }
+            ?? (status == nil ? .connection(error?.localizedDescription ?? "no answer") : nil)
+
+        if let start = lock.withLock({ started.removeValue(forKey: path) }), let entry = entry(for: task) {
             let elapsed = Date().timeIntervalSince(start.date)
             let bytes = task.countOfBytesSent - start.bytes
             let rate = elapsed > 0 ? Double(bytes) / elapsed / 1_000_000 : 0
             PlayerLog.network("Car: \(entry.path) \(bytes) bytes in \(String(format: "%.1f", elapsed)) s (\(String(format: "%.2f", rate)) MB/s), "
                               + (outcome.map { "\($0)" } ?? "done"))
         }
+
+        // Cut short, or resumed from the wrong place: go on from what the box holds, a few times.
+        switch outcome {
+        case .connection?, .offset?:
+            let retry: Entry? = lock.withLock {
+                guard let index = entries.firstIndex(where: { $0.path == path }), entries[index].attempts < Self.maxAttempts else { return nil }
+                entries[index].attempts += 1
+                if case let .offset(received)? = outcome { entries[index].offset = received }
+                save()
+                return entries[index]
+            }
+            if let retry {
+                if case .offset? = outcome { if start(retry) { return } }
+                else { Task { await restart([retry]) }; return }
+            }
+        default:
+            break
+        }
+        finish(path, error: outcome)
+    }
+
+    /// The file is done with: sent, or given up on for this sync.
+    private func finish(_ path: String, error: CarError?) {
         let entry: Entry? = lock.withLock {
             lastProgress[path] = nil
             guard let index = entries.firstIndex(where: { $0.path == path }) else { return nil }
@@ -243,7 +317,7 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         }
         guard let entry else { return }
         Task { @MainActor in
-            self.model?.uploadFinished(entry.itemId, path: entry.path, size: entry.size, error: outcome)
+            self.model?.uploadFinished(entry.itemId, path: entry.path, size: entry.size, error: error)
         }
     }
 

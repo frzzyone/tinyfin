@@ -49,6 +49,8 @@ public struct CarUpload: Equatable, Sendable {
     public var itemId: String
     public var path: String
     public var file: CarLocalFile
+    /// Bytes the box already holds from an earlier try: the upload resumes there.
+    public var offset: Int64 = 0
 
     /// The box takes one large upload at a time (a newer one aborts the older): these go one by one.
     public static let largeBytes: Int64 = 16 << 20
@@ -82,6 +84,8 @@ public struct CarPlan: Equatable, Sendable {
     public struct Input: Sendable {
         public var titles: [CarTitle]
         public var carFiles: [CarFile]
+        /// Large uploads the box kept from an earlier try (v1.2), to resume.
+        public var partials: [CarPartialFile] = []
         public var info: CarInfo
         /// Item ids the phone removed (deleted, or rotated out) not yet confirmed gone from the car.
         public var removals: Set<String>
@@ -96,11 +100,12 @@ public struct CarPlan: Equatable, Sendable {
         public var removalConfirmed = false
         public var replace = false
 
-        public init(titles: [CarTitle], carFiles: [CarFile], info: CarInfo, removals: Set<String> = [],
-                    wants: [String] = [], queued: [String: Int64] = [:], account: CarAccount,
+        public init(titles: [CarTitle], carFiles: [CarFile], partials: [CarPartialFile] = [], info: CarInfo,
+                    removals: Set<String> = [], wants: [String] = [], queued: [String: Int64] = [:], account: CarAccount,
                     carAccount: CarAccount? = nil, removalConfirmed: Bool = false, replace: Bool = false) {
             self.titles = titles
             self.carFiles = carFiles
+            self.partials = partials
             self.info = info
             self.removals = removals
             self.wants = wants
@@ -124,6 +129,7 @@ public struct CarPlan: Equatable, Sendable {
 
         let onPhone = Set(input.titles.map(\.itemId))
         let carByPath = Dictionary(input.carFiles.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let partials = Dictionary(input.partials.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         let carByItem = Dictionary(grouping: input.carFiles, by: \.itemId)
 
         // Removals: titles the phone removed (or, on Replace, everything it doesn't hold), and files
@@ -162,7 +168,11 @@ public struct CarPlan: Equatable, Sendable {
         func missing(_ itemId: String, _ file: CarLocalFile) -> CarUpload? {
             guard let path = CarNames.path(itemId: itemId, name: file.name) else { return nil }
             if carByPath[path]?.size == file.size { return nil }
-            return CarUpload(itemId: itemId, path: path, file: file)
+            var upload = CarUpload(itemId: itemId, path: path, file: file)
+            if let partial = partials[path], partial.total == file.size, partial.received > 0, partial.received < file.size {
+                upload.offset = partial.received
+            }
+            return upload
         }
 
         // Only what fits; the first title that doesn't stops the list, so nothing jumps ahead of it.
@@ -177,7 +187,7 @@ public struct CarPlan: Equatable, Sendable {
                missingFiles.contains(where: { $0.file == title.video }) { plan.wantNow = title.itemId }
             let toSend = missingFiles.filter { input.queued[$0.path] == nil }
             guard !toSend.isEmpty else { continue }
-            let bytes = toSend.reduce(0) { $0 + $1.file.size }
+            let bytes = toSend.reduce(0) { $0 + $1.file.size - $1.offset }
             if blocked || bytes > available {
                 blocked = true
                 plan.waitingForSpace.append(title.itemId)

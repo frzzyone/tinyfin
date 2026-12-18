@@ -11,6 +11,10 @@ public enum CarContract {
     public static let incompleteError = "incomplete"
     public static let playingError = "playing"
     public static let openAppError = "open_app"
+    /// A resume that doesn't match what the box holds; `received` says where to start.
+    public static let offsetError = "offset"
+    /// A video whose size isn't the catalog's.
+    public static let sizeError = "size"
 }
 
 /// GET /v1/info. No token needed.
@@ -134,11 +138,28 @@ public struct CarCatalogItem: Codable, Equatable, Sendable {
     }
 }
 
-/// GET /v1/files: finished files only.
+/// GET /v1/files: finished files, and (v1.2) large uploads cut short that can be resumed.
 public struct CarFileList: Codable, Equatable, Sendable {
     public var files: [CarFile]
+    public var partial: [CarPartialFile]?
 
-    public init(files: [CarFile]) { self.files = files }
+    public init(files: [CarFile], partial: [CarPartialFile]? = nil) {
+        self.files = files
+        self.partial = partial
+    }
+}
+
+/// A large upload cut short: `received` of `total` bytes are on the box.
+public struct CarPartialFile: Codable, Equatable, Sendable {
+    public var path: String
+    public var received: Int64
+    public var total: Int64
+
+    public init(path: String, received: Int64, total: Int64) {
+        self.path = path
+        self.received = received
+        self.total = total
+    }
 }
 
 public struct CarFile: Codable, Equatable, Sendable {
@@ -193,4 +214,8 @@ public struct CarErrorBody: Codable, Equatable, Sendable {
     public var message: String?
     /// Sent with `full`.
     public var freeBytes: Int64?
+    /// Sent with `offset`.
+    public var received: Int64?
+    /// Sent with `size`.
+    public var expected: Int64?
 }

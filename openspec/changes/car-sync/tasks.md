@@ -41,3 +41,5 @@ Section 1 needs no Xcode (Swift package tests); the rest needs Xcode on this Mac
 - [x] 6.2 One upload list, title by title with a tapped title first, each title's small files just before its video; everything through the background (large and small sessions); verify with CarPlan and CarSyncModel tests
 - [x] 6.3 Car test on TestFlight 1.5.1 (30), 2026-12-18: the box answered 201 and listed every title; the phone showed 36 MB/s, and with the phone locked the transfer went on for over two minutes (background sessions, any network)
 - [ ] 6.4 Playback on the box (box side, tinybox): titles in the car don't play yet
+- [x] 6.5 Resume (contract v1.2): `partial` in /v1/files, Content-Range PUTs from a slice of the rest, 409 offset/size; leftovers dropped on a foreground launch, ledger paths relative, no PUT unless the file is the planned size; verify with CarSync tests against the stub (cut at 5 MB, resumed) and on the simulator (cut at 10 MB, the remaining 24.6 MB sent)
+- [ ] 6.6 In the car with the box on v1.2: a film cut off by turning the car off resumes, and titles play
