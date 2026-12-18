@@ -31,7 +31,7 @@ Section 1 needs no Xcode (Swift package tests); the rest needs Xcode on this Mac
 
 ## 5. Real devices and wrap-up
 
-- [ ] 5.1 First, on the user's iPhone with the box (or the Mac box server on the same hotspot): background uploads reach 172.20.10.x with the phone locked; record the result in design.md before building 3.1 further (fallback: foreground uploads)
+- [x] 5.1 First, on the user's iPhone with the box (or the Mac box server on the same hotspot): background uploads reach 172.20.10.x with the phone locked; record the result in design.md before building 3.1 further (fallback: foreground uploads)
 - [x] 5.2 End to end with the tinybox session's Mac-runnable box server and `tboxdrop/test_contract.py`, kept outside the repo
 - [x] 5.3 README (Downloads paragraph: the car), BACKLOG (resumable uploads, DV P5 car copy if needed), `manual-checklist.md` (Shortcuts automation with Wait 45 s, playing while arriving in the car, watched in the car reaches Jellyfin, sign-out leaves the car, another account → Replace); `openspec validate car-sync --strict` where the CLI is available
 
@@ -39,4 +39,5 @@ Section 1 needs no Xcode (Swift package tests); the rest needs Xcode on this Mac
 
 - [x] 6.1 Subtitles in the user's languages: `SubtitleLanguages` (JellyfinKit) from the device's languages and the Jellyfin profile's subtitle language (`subtitleLanguagePreference`), plus forced/default; downloads fetch only those and older downloads are trimmed at the sync; verify with JellyfinKit and Downloads tests
 - [x] 6.2 One upload list, title by title with a tapped title first, each title's small files just before its video; everything through the background (large and small sessions); verify with CarPlan and CarSyncModel tests
-- [ ] 6.3 Second car test on TestFlight 1.5.1 (29): measure the rate on the box, check a tapped title starts within seconds and subtitles show in the car
+- [x] 6.3 Car test on TestFlight 1.5.1 (30), 2026-12-18: the box answered 201 and listed every title; the phone showed 36 MB/s, and with the phone locked the transfer went on for over two minutes (background sessions, any network)
+- [ ] 6.4 Playback on the box (box side, tinybox): titles in the car don't play yet

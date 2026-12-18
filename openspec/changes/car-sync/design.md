@@ -152,6 +152,9 @@ background sessions more and more.
   internet), so the background transfer service waited for an allowed network. Build 30 sends
   through ordinary sessions while the app is open and moves what's left to background sessions
   (any network allowed) when it leaves the foreground; Downloads shows the car's last answer.
+  Confirmed in the car on build 30: 201s from the box, 36 MB/s while open, and the transfer went
+  on with the phone locked for over two minutes. So the cellular restriction was the cause, and
+  background uploads to the box work once it's lifted.
 
 ## Open Questions
 

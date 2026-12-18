@@ -4,7 +4,7 @@ Needs the user's iPhone, the car box (or the tinybox Mac box server on the same 
 
 ## First, before anything else (task 5.1)
 
-- [ ] With the box on the car's Wi-Fi (or the hotspot), a video upload keeps going with the phone
+- [x] With the box on the car's Wi-Fi (or the hotspot), a video upload keeps going with the phone
       locked (background session to 192.168.43.x / 172.20.10.x under Local Network privacy). If not, record it in
       design.md: the fallback is foreground uploads.
 - [ ] The Local Network prompt appears on the first sync with the app open, and its text mentions
