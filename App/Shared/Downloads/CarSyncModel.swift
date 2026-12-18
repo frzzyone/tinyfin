@@ -284,6 +284,12 @@ final class CarSyncModel {
 
     // MARK: From the uploads
 
+    /// The car's last answer to an upload ("201", or why there was none) and when, shown in
+    /// Downloads so a car test can tell from the phone whether requests get through.
+    private(set) var lastAnswer: (text: String, at: Date)?
+
+    func noteAnswer(_ text: String, at date: Date = Date()) { lastAnswer = (text, date) }
+
     /// A video's progress, and the rate it's going at (bytes a second) once measurable.
     func uploadProgress(_ itemId: String, fraction: Double, bytesPerSecond: Double? = nil) {
         sending[itemId] = fraction

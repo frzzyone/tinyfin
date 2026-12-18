@@ -451,6 +451,10 @@ struct CarSection: View {
                      detail: "They're no longer downloaded on this iPhone.")
                 button("Remove from car") { Task { await car.sync(interactive: true, confirmRemoval: true) } }
             }
+            if let answer = car.lastAnswer {
+                Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")
+                    .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            }
         }
         .padding(.vertical, 4)
         .listRowBackground(BrowserStyle.ground)

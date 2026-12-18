@@ -145,6 +145,14 @@ background sessions more and more.
     a time, the box's rule) and a small-file session (4 at a time). Connection reuse isn't
     possible: the contract closes every connection.
 
+- Second car test (1.5.1 (29)): the app said Sending, the box saw no request at all. In build 28
+  too, every video went through the background session and none reached the box, while the
+  foreground requests did. Likely cause: the background sessions were told not to use cellular,
+  and in the car the phone's only internet is cellular (hotspot, or a CarPlay Wi-Fi without
+  internet), so the background transfer service waited for an allowed network. Build 30 sends
+  through ordinary sessions while the app is open and moves what's left to background sessions
+  (any network allowed) when it leaves the foreground; Downloads shows the car's last answer.
+
 ## Open Questions
 
 - Discovery, settled in the car (2026-12-18): the iPhone's hotspot only broadcasts while its

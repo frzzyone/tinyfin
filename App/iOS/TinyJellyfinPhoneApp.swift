@@ -63,13 +63,16 @@ struct TinyJellyfinPhoneApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
-                    case .active: Task {
-                        await model.reachability.check()
-                        await model.downloads.sync()
-                        await model.car.sync(interactive: true)
-                        model.car.keepLooking()
-                    }
+                    case .active:
+                        CarUploadManager.shared.setForeground(true)
+                        Task {
+                            await model.reachability.check()
+                            await model.downloads.sync()
+                            await model.car.sync(interactive: true)
+                            model.car.keepLooking()
+                        }
                     case .background:
+                        CarUploadManager.shared.setForeground(false)
                         model.car.stopLooking()
                         DownloadManager.shared.scheduleRefresh()
                     default: break

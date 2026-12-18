@@ -1,12 +1,15 @@
 import CarSync
 import Foundation
 import PlayerCore
+import UIKit
 
-/// The iPhone's `CarUploadTransfer`: background `URLSession`s that keep sending to the car box while
-/// the app is suspended or the phone is locked. Two of them: large files (videos, big picture
-/// subtitles) one at a time, as the box takes one large upload at a time; small ones (posters,
-/// subtitles) a few at once, so a title's handful of small files doesn't queue behind each other.
-/// What is queued is also written down (`car-uploads.json`), so a relaunch can retry or reorder it.
+/// The iPhone's `CarUploadTransfer`. Two lanes: large files (videos, big picture subtitles) one at a
+/// time, as the box takes one large upload at a time; small ones (posters, subtitles) a few at once.
+/// While the app is open they go through ordinary sessions: the first car tests showed background
+/// uploads never reaching the box, while ordinary requests did. When the app leaves the foreground,
+/// what's left moves to background sessions (allowed on any network: the box is on a local Wi-Fi
+/// or the hotspot, and a background session told "no cellular" waited forever there), and back
+/// when it returns. What is queued is written down (`car-uploads.json`) for retries and reordering.
 final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegate, @unchecked Sendable {
     static let shared = CarUploadManager()
     static let largeIdentifier = "app.tinyjellyfin.Tinyfin.car"
@@ -42,15 +45,46 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
 
     private lazy var large: URLSession = makeSession(Self.largeIdentifier, connections: 1)
     private lazy var small: URLSession = makeSession(Self.smallIdentifier, connections: 4)
+    private lazy var liveLarge: URLSession = makeSession(nil, connections: 1)
+    private lazy var liveSmall: URLSession = makeSession(nil, connections: 4)
+    /// The app is in the foreground: send through the ordinary sessions.
+    private var foreground = true
 
-    private func makeSession(_ identifier: String, connections: Int) -> URLSession {
-        let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+    /// A background session for `identifier`, an ordinary one for nil.
+    private func makeSession(_ identifier: String?, connections: Int) -> URLSession {
+        let configuration = identifier.map(URLSessionConfiguration.background(withIdentifier:)) ?? .default
         configuration.httpMaximumConnectionsPerHost = connections
-        configuration.isDiscretionary = false
-        configuration.sessionSendsLaunchEvents = true
-        // The box is on the car's Wi-Fi or the hotspot, never behind cellular.
-        configuration.allowsCellularAccess = false
+        configuration.timeoutIntervalForRequest = 120
+        if identifier != nil {
+            configuration.isDiscretionary = false
+            configuration.sessionSendsLaunchEvents = true
+        }
+        configuration.urlCache = nil
         return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
+    private var allSessions: [URLSession] { [liveLarge, liveSmall, large, small] }
+
+    /// The app came to the foreground or left it: what's still to send moves to the other sessions.
+    /// Moving restarts a file (the box has no resume), so it happens only on the switch.
+    func setForeground(_ isForeground: Bool) {
+        let changed: Bool = lock.withLock {
+            defer { foreground = isForeground }
+            return foreground != isForeground
+        }
+        guard changed else { return }
+        let from = isForeground ? [large, small] : [liveLarge, liveSmall]
+        Task {
+            var moved: Set<String> = []
+            for session in from {
+                for task in await session.allTasks where task.state != .completed {
+                    if let path = task.taskDescription { moved.insert(path) }
+                    task.cancel()   // its cancellation is ignored; it starts again below
+                }
+            }
+            let entries = lock.withLock { self.entries.filter { moved.contains($0.path) } }
+            for entry in entries { start(entry) }
+        }
     }
 
     override init() {
@@ -63,6 +97,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     /// Connects to the sessions and their uploads from earlier launches.
     @MainActor func activate(_ model: CarSyncModel) {
         self.model = model
+        // Launched in the background (the Sync to Car intent, a session event): background sessions.
+        lock.withLock { foreground = UIApplication.shared.applicationState != .background }
         model.transfer = self
         _ = large
         _ = small
@@ -80,7 +116,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     // MARK: CarUploadTransfer
 
     func queued() async -> [String: Int64] {
-        let tasks = await large.allTasks + small.allTasks
+        var tasks: [URLSessionTask] = []
+        for session in allSessions { tasks += await session.allTasks }
         return lock.withLock {
             var result: [String: Int64] = [:]
             for task in tasks where task.state != .completed {
@@ -104,7 +141,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
 
     /// Small files go at once anyway; only the large queue is reordered.
     func prioritize(_ itemId: String) async {
-        let tasks = await large.allTasks.filter { $0.state != .completed }
+        let lane = lock.withLock { foreground } ? liveLarge : large
+        let tasks = await lane.allTasks.filter { $0.state != .completed }
         let running = tasks.first { $0.countOfBytesSent > 0 }
         if let running, let entry = entry(for: running), entry.itemId == itemId { return }
         // A video nearly sent is let finish; the rest wait behind the wanted one.
@@ -129,15 +167,14 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             entries = []
             save()
         }
-        large.getAllTasks { $0.forEach { $0.cancel() } }
-        small.getAllTasks { $0.forEach { $0.cancel() } }
+        for session in allSessions { session.getAllTasks { $0.forEach { $0.cancel() } } }
     }
 
     /// False when there is no client yet (relaunched without a sync since).
     @discardableResult
     private func start(_ entry: Entry) -> Bool {
-        guard let client = lock.withLock({ client }) else { return false }
-        let session = entry.isLarge ? large : small
+        guard let (client, foreground) = lock.withLock({ client.map { ($0, foreground) } }) else { return false }
+        let session = entry.isLarge ? (foreground ? liveLarge : large) : (foreground ? liveSmall : small)
         let task = session.uploadTask(with: client.request(forUploadOf: entry.path, size: entry.size), fromFile: entry.file)
         task.taskDescription = entry.path
         task.resume()
@@ -158,7 +195,7 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         let (due, rate): (Bool, Double?) = lock.withLock {
             let start = started[entry.path] ?? (now, totalBytesSent - bytesSent)
             started[entry.path] = start
-            guard session === large, now.timeIntervalSince(lastProgress[entry.path] ?? .distantPast) > 0.5 else { return (false, nil) }
+            guard session === large || session === liveLarge, now.timeIntervalSince(lastProgress[entry.path] ?? .distantPast) > 0.5 else { return (false, nil) }
             lastProgress[entry.path] = now
             let elapsed = now.timeIntervalSince(start.date)
             return (true, elapsed > 1 ? Double(totalBytesSent - start.bytes) / elapsed : nil)
@@ -173,7 +210,10 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         let body = lock.withLock { bodies.removeValue(forKey: task.taskIdentifier) }
         if let error = error as NSError?, error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
         var outcome: CarError?
-        if let status = (task.response as? HTTPURLResponse)?.statusCode {
+        let status = (task.response as? HTTPURLResponse)?.statusCode
+        let answer = status.map { "\($0)" } ?? (error?.localizedDescription ?? "no answer")
+        Task { @MainActor in self.model?.noteAnswer(answer) }
+        if let status {
             outcome = CarClient.outcome(status: status, body: body)
         } else {
             // No answer: the connection broke. Try again, a few times.
