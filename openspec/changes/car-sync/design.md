@@ -132,6 +132,19 @@ background sessions more and more.
   when the test transfer sent videos side by side; the real background session has one connection
   per host, and the test transfer now sends one after another too.
 
+- First car test (2026-12-18, 1.5.1 (28), measured on the box): ~96 KB/s against a 12 MB/s link.
+  The phone sent every subtitle track (~40 per title, picture ones ~30 MB) one at a time over a
+  foreground session before any video, and a tapped title waited behind them. Changed:
+  - Downloads keep only the user's subtitle languages (`SubtitleLanguages`: the device's language
+    list plus the Jellyfin profile's subtitle language, plus forced/default tracks), and older
+    downloads are trimmed at the sync; the car mirrors the phone, so the car sync has no language
+    logic of its own.
+  - `CarPlan.uploads` is one list, title by title (a tapped title first), each title's poster and
+    subtitles just before its video; no file waits on another to arrive.
+  - Everything goes to the background: `CarUploadManager` has a large-file session (≥16 MB, one at
+    a time, the box's rule) and a small-file session (4 at a time). Connection reuse isn't
+    possible: the contract closes every connection.
+
 ## Open Questions
 
 - Discovery, settled in the car (2026-12-18): the iPhone's hotspot only broadcasts while its

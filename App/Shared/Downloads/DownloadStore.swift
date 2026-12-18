@@ -99,6 +99,12 @@ final class DownloadStore {
 
     static let carRemovalsCap = 2000
 
+    /// The subtitle language in the user's Jellyfin profile, as of the last sync ("" when unset).
+    var subtitleLanguage: String? {
+        get { try? String(contentsOf: root.appendingPathComponent("subtitle-language"), encoding: .utf8) }
+        set { try? (newValue ?? "").write(to: root.appendingPathComponent("subtitle-language"), atomically: true, encoding: .utf8) }
+    }
+
     /// Picks of Downloads for you the user deleted, not to be picked again.
     var dismissed: Set<String> {
         get { (try? decoder.decode(Set<String>.self, from: Data(contentsOf: root.appendingPathComponent("dismissed.json")))) ?? [] }

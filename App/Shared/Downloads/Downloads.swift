@@ -31,6 +31,12 @@ protocol DownloadServer: ProgressServer {
     /// Tinyfin's own strings on the server: the queue the Mac fills (`SendToPhone`).
     func customPreferences(id: String) async throws -> [String: String]
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws
+    /// The subtitle language in the user's Jellyfin profile, if set.
+    func subtitleLanguagePreference() async throws -> String?
+}
+
+extension DownloadServer {
+    func subtitleLanguagePreference() async throws -> String? { nil }
 }
 
 /// Films and episodes on the phone: starting, finishing, retrying and deleting downloads, sending
@@ -58,6 +64,13 @@ final class Downloads {
     @ObservationIgnored var freeBytes: () -> Int64 = { Downloads.volumeFreeBytes() }
     /// Reads a finished file's start and length (`MediaFileInfo.read` in the app).
     @ObservationIgnored var probe: (URL) throws -> (start: Double, duration: Double?)
+    /// The device's languages, most preferred first (`Locale.preferredLanguages` in the app).
+    @ObservationIgnored var preferredLanguages: () -> [String] = { Locale.preferredLanguages }
+
+    /// The subtitle languages worth keeping: the device's and the one in the user's Jellyfin profile.
+    var subtitleLanguages: Set<String> {
+        SubtitleLanguages.codes(preferredLanguages: preferredLanguages(), jellyfinPreference: store.subtitleLanguage)
+    }
     @ObservationIgnored private var syncing = false
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
@@ -128,7 +141,7 @@ final class Downloads {
             record.playSessionId = record.isCopy ? stream.playSessionId : nil
             let container = (stream.mediaSource.container ?? "mkv").split(separator: ",").first.map(String.init) ?? "mkv"
             record.mediaFile = "media." + (record.isCopy ? "ts" : container)
-            let subtitles = Self.subtitlesToFetch(stream.mediaSource, isCopy: record.isCopy)
+            let subtitles = Self.subtitlesToFetch(stream.mediaSource, isCopy: record.isCopy, languages: subtitleLanguages)
             record.item.mediaSources = [DownloadedSource.make(stream.mediaSource, isCopy: record.isCopy, audio: nil,
                                                               subtitles: Set(subtitles.map(\.index)))]
             record.expectedBytes = record.isCopy ? (DownloadSize.copy(record.item) ?? record.expectedBytes)
@@ -153,10 +166,39 @@ final class Downloads {
     /// The tracks the downloaded file doesn't carry: all of them for a copy (picture ones too, the
     /// ones the server has extracted, or a film with only PGS has none), the external text ones for
     /// an original.
-    static func subtitlesToFetch(_ source: MediaSourceInfo, isCopy: Bool) -> [(index: Int, picture: Bool)] {
-        // ponytail: every picture track, ~30 MB each; pick by language if a big remux's dozens matter.
+    /// Downloads from before the language rule (or a language the user dropped) keep only the
+    /// subtitle files in the user's languages; the others are deleted with their tracks. The car
+    /// mirrors what the phone holds, so it follows.
+    func pruneSubtitles() {
+        let languages = subtitleLanguages
+        guard !languages.isEmpty else { return }
+        for record in records where record.isDone {
+            guard var updated = self.record(record.id), let streams = updated.source?.mediaStreams else { continue }
+            let dropped = streams.filter { $0.type == .subtitle && !SubtitleLanguages.keep($0, languages: languages) }
+                .filter { stream in [false, true].contains { picture in
+                    FileManager.default.fileExists(atPath: store.file(record.id, LocalPlaybackService.subtitleFile(stream.index, picture: picture)).path)
+                } }
+            guard !dropped.isEmpty else { continue }
+            for stream in dropped {
+                for picture in [false, true] {
+                    try? FileManager.default.removeItem(at: store.file(record.id, LocalPlaybackService.subtitleFile(stream.index, picture: picture)))
+                }
+            }
+            let gone = Set(dropped.map(\.index))
+            updated.item.mediaSources![0].mediaStreams?.removeAll { $0.type == .subtitle && gone.contains($0.index) }
+            if let index = updated.source?.defaultSubtitleStreamIndex, gone.contains(index) {
+                updated.item.mediaSources![0].defaultSubtitleStreamIndex = nil
+            }
+            save(updated)
+        }
+    }
+
+    /// Only the user's languages (`SubtitleLanguages`): a remux can carry dozens of tracks, and each
+    /// picture one is ~30 MB.
+    static func subtitlesToFetch(_ source: MediaSourceInfo, isCopy: Bool, languages: Set<String> = []) -> [(index: Int, picture: Bool)] {
         source.subtitleStreams.compactMap { stream in
             if !isCopy && stream.isExternal != true { return nil }
+            if !SubtitleLanguages.keep(stream, languages: languages) { return nil }
             if !stream.isImageSubtitle { return (stream.index, false) }
             return isCopy ? (stream.index, true) : nil
         }
@@ -246,7 +288,7 @@ final class Downloads {
             else { continue }
             subtitlesAsked.insert(record.id)
             // From the disk, not the record: a record can list a track whose fetch was cut short.
-            let wanted = Self.subtitlesToFetch(source, isCopy: record.isCopy).filter {
+            let wanted = Self.subtitlesToFetch(source, isCopy: record.isCopy, languages: subtitleLanguages).filter {
                 !FileManager.default.fileExists(atPath: store.file(record.id, LocalPlaybackService.subtitleFile($0.index, picture: $0.picture)).path)
             }
             var arrived: Set<Int> = []
@@ -423,6 +465,8 @@ final class Downloads {
         guard !syncing, let server = server() else { return }
         syncing = true
         defer { syncing = false }
+        do { store.subtitleLanguage = try await server.subtitleLanguagePreference() } catch {}   // offline: keep the last one
+        pruneSubtitles()
         let settled = await queue.flush(to: server)
         let sent = await takeSent(server)
         await fetchMissingPosters(server)
@@ -509,6 +553,7 @@ struct JellyfinDownloadServer: DownloadServer {
     }
     func resumeItems(limit: Int) async throws -> [BaseItem] { try await client.resumeItems(limit: limit, withMediaSources: true) }
     func endEncoding(playSessionId: String) async throws { try await client.endEncoding(playSessionId: playSessionId) }
+    func subtitleLanguagePreference() async throws -> String? { try await client.subtitleLanguagePreference() }
     func customPreferences(id: String) async throws -> [String: String] { try await client.customPreferences(id: id) }
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
         try await client.setCustomPreferences(preferences, id: id)

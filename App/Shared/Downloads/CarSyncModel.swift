@@ -49,7 +49,10 @@ final class CarSyncModel {
     private(set) var freeBytes: Int64?
     /// Fraction sent, for videos being sent now.
     private(set) var sending: [String: Double] = [:]
-    private(set) var queuedIds: Set<String> = []
+    /// Files handed to the background transfer and not answered yet.
+    private(set) var queuedPaths: Set<String> = []
+    /// Titles with files still to send.
+    var queuedIds: Set<String> { Set(queuedPaths.map { String($0.prefix(32)) }) }
     private(set) var waitingForSpace: Set<String> = []
     private(set) var couldntSend: [String: String] = [:]
     var isPaired: Bool { pairedBoxId != nil }
@@ -180,28 +183,13 @@ final class CarSyncModel {
         try await client.putCatalog(plan.catalog)
         defaults.set(try? JSONEncoder().encode(account), forKey: Key.account(info.boxId))
 
-        var arrived: Set<String> = []
-        for upload in plan.smallFiles {
-            do {
-                try await client.upload(Data(contentsOf: upload.file.url), to: upload.path)
-                arrived.insert(upload.path)
-                files.append(CarFile(path: upload.path, size: upload.file.size))
-            } catch let error as CarError {
-                switch error {
-                case .unauthorized, .full: throw error
-                default: couldntSend[upload.itemId] = "Couldn't send its subtitles"
-                }
-            } catch {
-                couldntSend[upload.itemId] = "Couldn't read its subtitles"
-            }
-        }
-        // A video waits for the next sync if its poster or subtitles didn't arrive.
-        let videos = plan.videos.filter { $0.needs.allSatisfy(arrived.contains) }
-        transfer?.enqueue(videos, client: client)
-        for video in videos { couldntSend[video.itemId] = nil }
+        // Everything goes to the background transfer, title by title: it keeps going with the phone
+        // locked, and a tapped title is first in line.
+        transfer?.enqueue(plan.uploads, client: client)
+        for upload in plan.uploads { couldntSend[upload.itemId] = nil }
 
         carFiles = Dictionary(files.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a })
-        queuedIds = Set(queued.keys).union(videos.map(\.itemId))
+        queuedPaths = Set(queued.keys).union(plan.uploads.map(\.path))
         waitingForSpace = Set(plan.waitingForSpace)
         freeBytes = (try? await client.info().freeBytes) ?? freeBytes
         if let want = plan.wantNow { await transfer?.prioritize(want) }
@@ -294,8 +282,8 @@ final class CarSyncModel {
     func uploadProgress(_ itemId: String, fraction: Double) { sending[itemId] = fraction }
 
     func uploadFinished(_ itemId: String, path: String, size: Int64, error: CarError?) {
-        sending[itemId] = nil
-        queuedIds.remove(itemId)
+        queuedPaths.remove(path)
+        if !queuedIds.contains(itemId) { sending[itemId] = nil }
         switch error {
         case nil:
             carFiles[path] = size
@@ -303,10 +291,10 @@ final class CarSyncModel {
         case .full?:
             state = .full
             transfer?.cancelAll()
-            queuedIds = []
+            queuedPaths = []
         case .unauthorized?:
             transfer?.cancelAll()
-            queuedIds = []
+            queuedPaths = []
             state = .needsPairing(pairing: false, problem: nil)
         case .incomplete?:
             break   // a newer upload of it, or a removal, won

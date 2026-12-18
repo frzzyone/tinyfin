@@ -332,6 +332,8 @@ final class DownloadsTests: XCTestCase {
         var items: [String: BaseItem] = [:]
         var nextUpBySeries: [String: BaseItem] = [:]
         var nextUpRow: [BaseItem] = []
+        var subtitleLanguage: String?
+        func subtitleLanguagePreference() async throws -> String? { subtitleLanguage }
         var coming: [String: [BaseItem]] = [:]
         var ended: [String] = []
         var userData: [String: UserItemData] = [:]
@@ -646,6 +648,63 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(transfer.cancelled, ["remux"])
         XCTAssertEqual(downloads.store.dismissed, ["remux"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: downloads.store.folder("remux").path))
+    }
+
+    /// A copy brings only the user's subtitle languages (and forced or default tracks), not every
+    /// track a remux carries.
+    func testOnlyTheUsersSubtitleLanguagesAreFetched() {
+        func track(_ index: Int, _ language: String?, codec: String = "subrip", forced: Bool = false) -> MediaStream {
+            var stream = MediaStream(type: .subtitle, index: index, codec: codec)
+            stream.language = language
+            stream.isForced = forced
+            stream.isTextSubtitleStream = codec != "pgssub"
+            return stream
+        }
+        let source = source(streams: [track(2, "eng"), track(3, "spa"), track(4, "vie", codec: "pgssub"), track(5, "fre", codec: "pgssub"),
+                                      track(6, "jpn", forced: true), track(7, nil)])
+        let languages = SubtitleLanguages.codes(preferredLanguages: ["vi-VN", "en-US"], jellyfinPreference: nil)
+        let fetched = Downloads.subtitlesToFetch(source, isCopy: true, languages: languages)
+        XCTAssertEqual(fetched.map(\.index), [2, 4, 6])
+        XCTAssertEqual(fetched.first { $0.index == 4 }?.picture, true)
+        XCTAssertEqual(Downloads.subtitlesToFetch(source, isCopy: true).count, 6, "no languages known: every track")
+    }
+
+    func testTheJellyfinSubtitleLanguageComesWithTheSync() async {
+        server.subtitleLanguage = "ger"
+        let downloads = makeDownloads()
+        downloads.preferredLanguages = { ["en"] }
+        await downloads.sync()
+        XCTAssertTrue(downloads.subtitleLanguages.isSuperset(of: ["eng", "ger", "deu"]), "\(downloads.subtitleLanguages)")
+        server.subtitleLanguage = nil
+        await downloads.sync()
+        XCTAssertFalse(downloads.subtitleLanguages.contains("ger"), "unset in Jellyfin: gone here too")
+    }
+
+    func testOldDownloadsKeepOnlyTheUsersSubtitles() async throws {
+        let item = film("remux", bitrate: 4_000_000)
+        server.streams["remux"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "remux")
+        // As if downloaded before the rule: three external text tracks on the phone.
+        var record = try XCTUnwrap(downloads.record("remux"))
+        let tracks = [(13, "eng"), (14, "spa"), (15, "ita")].map { index, language -> MediaStream in
+            var stream = MediaStream(type: .subtitle, index: index, codec: "subrip")
+            stream.language = language
+            stream.isExternal = true
+            stream.isTextSubtitleStream = true
+            return stream
+        }
+        record.item.mediaSources![0].mediaStreams = (record.source?.mediaStreams ?? []).filter { $0.type != .subtitle } + tracks
+        try downloads.store.save(record)
+        for index in [13, 14, 15] { try Data("1\n".utf8).write(to: downloads.store.file("remux", "sub-\(index).srt")) }
+        let reloaded = Downloads(store: downloads.store, server: { [server] in server }, probe: { _ in (0, nil) })
+        reloaded.preferredLanguages = { ["en"] }
+        reloaded.pruneSubtitles()
+        XCTAssertEqual(reloaded.record("remux")?.source?.subtitleStreams.map(\.index), [13])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reloaded.store.file("remux", "sub-13.srt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reloaded.store.file("remux", "sub-14.srt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reloaded.store.file("remux", "sub-15.srt").path))
     }
 
     func testRemovedDownloadsAreRememberedForTheCar() async throws {

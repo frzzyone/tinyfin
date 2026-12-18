@@ -40,6 +40,9 @@ final class CarPlanTests: XCTestCase {
                            removalConfirmed: confirmed, replace: replace))
     }
 
+    /// The videos among the uploads, in order.
+    func videos(_ plan: CarPlan) -> [CarUpload] { plan.uploads.filter { $0.path.hasSuffix("/video.ts") } }
+
     // MARK: Catalog and sending
 
     func testCatalogListsEveryTitleAndSendsWhatIsMissing() {
@@ -48,9 +51,8 @@ final class CarPlanTests: XCTestCase {
         XCTAssertNil(result.stop)
         XCTAssertEqual(result.catalog.items.map(\.itemId), [a.itemId, b.itemId])
         XCTAssertEqual(result.catalog.serverId, "server")
-        XCTAssertEqual(result.smallFiles.map(\.path), ["\(a.itemId)/poster.jpg", "\(a.itemId)/sub.3.eng.srt"])
-        XCTAssertEqual(result.videos.map(\.path), ["\(a.itemId)/video.ts"])
-        XCTAssertEqual(result.videos[0].needs, ["\(a.itemId)/poster.jpg", "\(a.itemId)/sub.3.eng.srt"])
+        XCTAssertEqual(result.uploads.map(\.path), ["\(a.itemId)/poster.jpg", "\(a.itemId)/sub.3.eng.srt", "\(a.itemId)/video.ts"],
+                       "poster and subtitles just before their video")
         XCTAssertTrue(result.deletes.isEmpty)
     }
 
@@ -58,37 +60,52 @@ final class CarPlanTests: XCTestCase {
         let a = title("a")
         var car = inCar(a)
         car[0].size = 5
-        XCTAssertEqual(plan([a], car: car).videos.map(\.itemId), [a.itemId])
+        XCTAssertEqual(videos(plan([a], car: car)).map(\.itemId), [a.itemId])
     }
 
     func testOrderWantsThenRankThenSmallerFirst() {
         let nextUp = title("1", rank: 0, video: 3 * gb), started = title("2", rank: 1), bigRest = title("3", rank: 2, video: 4 * gb)
         let smallRest = title("4", rank: 2, video: gb / 2), wanted = title("5", rank: 2), wantedNewer = title("6", rank: 2)
         let result = plan([bigRest, smallRest, started, nextUp, wanted, wantedNewer], wants: [wantedNewer.itemId, wanted.itemId])
-        XCTAssertEqual(result.videos.map(\.itemId),
+        XCTAssertEqual(videos(result).map(\.itemId),
                        [wantedNewer, wanted, nextUp, started, smallRest, bigRest].map(\.itemId))
         XCTAssertEqual(result.wantNow, wantedNewer.itemId)
+    }
+
+    func testAWantedTitleGoesBeforeEveryOtherTitlesFiles() {
+        let first = title("a", rank: 0, subs: ["sub.2.eng.srt"], poster: true)
+        let wanted = title("b", rank: 2, subs: ["sub.3.vie.srt"], poster: true)
+        let result = plan([first, wanted], wants: [wanted.itemId])
+        XCTAssertEqual(result.uploads.map(\.itemId), [wanted.itemId, wanted.itemId, wanted.itemId, first.itemId, first.itemId, first.itemId])
+        XCTAssertEqual(result.uploads.prefix(3).map(\.file.name), ["poster.jpg", "sub.3.vie.srt", "video.ts"])
+    }
+
+    func testLargeFilesAreMarked() {
+        let a = title("a", video: 20 << 20, subs: ["sub.4.eng.sup"])
+        let uploads = plan([a]).uploads
+        XCTAssertEqual(uploads.map(\.isLarge), [false, true], "a 10-byte .sup is small, the video large")
+        XCTAssertEqual(CarUpload.largeBytes, 16 << 20)
     }
 
     func testWantAlreadyInTheCarIsNotWanted() {
         let a = title("a"), b = title("b")
         let result = plan([a, b], car: inCar(a), wants: [a.itemId])
         XCTAssertNil(result.wantNow)
-        XCTAssertEqual(result.videos.map(\.itemId), [b.itemId])
+        XCTAssertEqual(videos(result).map(\.itemId), [b.itemId])
     }
 
     func testOnlyWhatFitsAndNothingJumpsAhead() {
         // 12 GB free less a 5 GB reserve: room for 7 GB.
         let titles = (1...5).map { title("\($0)", rank: $0, video: 3 * gb) }
         let result = plan(titles, info: info(free: 12 * gb))
-        XCTAssertEqual(result.videos.map(\.itemId), titles.prefix(2).map(\.itemId))
+        XCTAssertEqual(videos(result).map(\.itemId), titles.prefix(2).map(\.itemId))
         XCTAssertEqual(result.waitingForSpace, titles.suffix(3).map(\.itemId))
     }
 
     func testQueuedVideosAreNotQueuedAgainAndCountAgainstSpace() {
         let a = title("a", rank: 0, video: 3 * gb), b = title("b", rank: 1, video: 3 * gb), c = title("c", rank: 2, video: 3 * gb)
-        let result = plan([a, b, c], info: info(free: 12 * gb), queued: [a.itemId: 3 * gb])
-        XCTAssertEqual(result.videos.map(\.itemId), [b.itemId])
+        let result = plan([a, b, c], info: info(free: 12 * gb), queued: ["\(a.itemId)/video.ts": 3 * gb])
+        XCTAssertEqual(videos(result).map(\.itemId), [b.itemId])
         XCTAssertEqual(result.waitingForSpace, [c.itemId])
     }
 
@@ -96,7 +113,7 @@ final class CarPlanTests: XCTestCase {
         let old = title("a", video: 4 * gb), new = title("b", video: 4 * gb)
         let result = plan([new], car: inCar(old) + inCar(title("c")) + inCar(title("d")), info: info(free: 6 * gb), removals: [old.itemId])
         XCTAssertEqual(result.deletes, ["\(old.itemId)/video.ts"])
-        XCTAssertEqual(result.videos.map(\.itemId), [new.itemId])
+        XCTAssertEqual(videos(result).map(\.itemId), [new.itemId])
     }
 
     // MARK: Removals
@@ -144,7 +161,7 @@ final class CarPlanTests: XCTestCase {
         let a = title("a"), b = title("b")
         let result = plan([a], car: inCar(b), removals: [b.itemId], carAccount: other)
         XCTAssertEqual(result.stop, .accountMismatch(other))
-        XCTAssertTrue(result.deletes.isEmpty && result.videos.isEmpty && result.smallFiles.isEmpty)
+        XCTAssertTrue(result.deletes.isEmpty && result.uploads.isEmpty)
     }
 
     func testReplaceEmptiesWhatThePhoneDoesntHold() {
@@ -153,7 +170,7 @@ final class CarPlanTests: XCTestCase {
         let result = plan([a], car: inCar(b) + inCar(c), carAccount: other, replace: true)
         XCTAssertNil(result.stop)
         XCTAssertEqual(result.deletes.sorted(), ["\(b.itemId)/video.ts", "\(c.itemId)/video.ts"].sorted())
-        XCTAssertEqual(result.videos.map(\.itemId), [a.itemId])
+        XCTAssertEqual(videos(result).map(\.itemId), [a.itemId])
     }
 
     func testRemovingMoreThanHalfAsksFirst() {
@@ -162,7 +179,7 @@ final class CarPlanTests: XCTestCase {
         let asked = plan(Array(car.suffix(4)), car: car.flatMap { inCar($0) }, removals: removals)
         XCTAssertEqual(asked.stop, .confirmRemoval(count: 6, total: 10))
         XCTAssertTrue(asked.deletes.isEmpty)
-        XCTAssertTrue(asked.videos.isEmpty)
+        XCTAssertTrue(asked.uploads.isEmpty)
 
         let confirmed = plan(Array(car.suffix(4)), car: car.flatMap { inCar($0) }, removals: removals, confirmed: true)
         XCTAssertNil(confirmed.stop)
@@ -176,6 +193,6 @@ final class CarPlanTests: XCTestCase {
         let a = title("a")
         let result = CarPlan.make(.init(titles: [a], carFiles: [], info: info(), account: account, carAccount: nil))
         XCTAssertNil(result.stop)
-        XCTAssertEqual(result.videos.count, 1)
+        XCTAssertEqual(videos(result).count, 1)
     }
 }

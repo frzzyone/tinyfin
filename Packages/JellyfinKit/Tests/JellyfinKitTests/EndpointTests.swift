@@ -80,6 +80,18 @@ final class CustomPreferencesTests: XCTestCase {
         XCTAssertEqual(body["CustomPrefs"] as? [String: String], ["item.ab12": "2026-11-30T10:00:00Z"])
         XCTAssertEqual(body["Client"] as? String, "Tinyfin")
     }
+
+    func testSubtitleLanguagePreference() async throws {
+        let server = StubServer()
+        server.on("GET", "/Users/user1", json: #"{"Id":"user1","Name":"x","Configuration":{"SubtitleLanguagePreference":"vie","SubtitleMode":"Default"}}"#)
+        let preferred = try await server.client().subtitleLanguagePreference()
+        XCTAssertEqual(preferred, "vie")
+
+        let unset = StubServer()
+        unset.on("GET", "/Users/user1", json: #"{"Id":"user1","Name":"x","Configuration":{"SubtitleLanguagePreference":""}}"#)
+        let none = try await unset.client().subtitleLanguagePreference()
+        XCTAssertNil(none)
+    }
 }
 
 final class BrowsingEndpointTests: XCTestCase {

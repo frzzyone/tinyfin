@@ -22,6 +22,9 @@ final class CarBoxServerTests: XCTestCase {
     override func setUp() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let classes = env["CAR_BOX_CLASSES"] else { throw XCTSkip("set TEST_RUNNER_CAR_BOX_CLASSES to run against the box server") }
+        guard FileManager.default.fileExists(atPath: classes + "/local/tinyfin/car/core/Server.class") else {
+            throw XCTSkip("no compiled box server in \(classes)")
+        }
         let java = env["CAR_BOX_JAVA"] ?? "/opt/homebrew/opt/openjdk/bin/java"
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("car-box-\(UUID().uuidString)")
         root = temp.appendingPathComponent("root")

@@ -167,6 +167,11 @@ final class CarSyncModelTests: XCTestCase {
             XCTAssertEqual(files["\(hex(name))/poster.jpg"], 128)
         }
         XCTAssertEqual(model.titleState(downloads.record(hex("finch"))!), .inCar)
+        // Nothing went in the foreground: the background transfer got every file, title by title,
+        // each title's poster and subtitles just before its video.
+        let names = transfer.enqueued.map { String($0.path.dropFirst(33)) }
+        XCTAssertEqual(names, ["poster.jpg", "sub.3.eng.srt", "video.ts", "poster.jpg", "sub.3.eng.srt", "video.ts"])
+        XCTAssertEqual(Set(transfer.enqueued.prefix(3).map(\.itemId)).count, 1)
 
         // A second sync sends nothing again.
         transfer.enqueued = []

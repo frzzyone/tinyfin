@@ -49,8 +49,10 @@ public struct CarUpload: Equatable, Sendable {
     public var itemId: String
     public var path: String
     public var file: CarLocalFile
-    /// Small files of the same title that must be in the car first (a video waits for them).
-    public var needs: [String]
+
+    /// The box takes one large upload at a time (a newer one aborts the older): these go one by one.
+    public static let largeBytes: Int64 = 16 << 20
+    public var isLarge: Bool { file.size >= Self.largeBytes }
 }
 
 /// What one sync does, worked out from both sides' state. Pure, so every rule is tested.
@@ -69,10 +71,9 @@ public struct CarPlan: Equatable, Sendable {
     /// Removals the car has carried out (no file of theirs is left, and none is being deleted now
     /// by a path that is playing): the phone can forget them.
     public var settledRemovals: Set<String>
-    /// Posters and subtitles, sent during the sync.
-    public var smallFiles: [CarUpload]
-    /// Videos for the background session, in sending order.
-    public var videos: [CarUpload]
+    /// Everything to send, in order: title by title (a title tapped Play on the car first), each
+    /// title's poster and subtitles just before its video.
+    public var uploads: [CarUpload]
     /// Titles not in the car that don't fit yet.
     public var waitingForSpace: [String]
     /// The first title tapped Play on the car that isn't complete there.
@@ -85,7 +86,7 @@ public struct CarPlan: Equatable, Sendable {
         /// Item ids the phone removed (deleted, or rotated out) not yet confirmed gone from the car.
         public var removals: Set<String>
         public var wants: [String]
-        /// Item ids already in the background session, with the bytes they will still add.
+        /// Paths already in the background sessions, with the bytes they will still add.
         public var queued: [String: Int64]
         public var account: CarAccount
         /// Who filled this car last; nil when this phone never synced it.
@@ -114,7 +115,7 @@ public struct CarPlan: Equatable, Sendable {
     public static func make(_ input: Input) -> CarPlan {
         let catalog = CarCatalog(serverId: input.account.serverId, userId: input.account.userId,
                                  items: input.titles.map(\.item))
-        var plan = CarPlan(stop: nil, catalog: catalog, deletes: [], settledRemovals: [], smallFiles: [], videos: [],
+        var plan = CarPlan(stop: nil, catalog: catalog, deletes: [], settledRemovals: [], uploads: [],
                            waitingForSpace: [], wantNow: nil)
         if !input.replace, let carAccount = input.carAccount, carAccount != input.account {
             plan.stop = .accountMismatch(carAccount)
@@ -161,29 +162,29 @@ public struct CarPlan: Equatable, Sendable {
         func missing(_ itemId: String, _ file: CarLocalFile) -> CarUpload? {
             guard let path = CarNames.path(itemId: itemId, name: file.name) else { return nil }
             if carByPath[path]?.size == file.size { return nil }
-            return CarUpload(itemId: itemId, path: path, file: file, needs: [])
+            return CarUpload(itemId: itemId, path: path, file: file)
         }
 
+        // Only what fits; the first title that doesn't stops the list, so nothing jumps ahead of it.
         var available = input.info.freeBytes - input.info.reserveBytes
             + deletes.reduce(0) { $0 + $1.size } - input.queued.values.reduce(0, +)
-        for title in ordered {
-            let smalls = ((title.poster.map { [$0] } ?? []) + title.subtitles).compactMap { missing(title.itemId, $0) }
-            plan.smallFiles += smalls
-            available -= smalls.reduce(0) { $0 + $1.file.size }
-        }
         var blocked = false
         for title in ordered {
-            guard var video = missing(title.itemId, title.video) else { continue }
-            if plan.wantNow == nil, wantOrder[title.itemId] != nil { plan.wantNow = title.itemId }
-            if input.queued[title.itemId] != nil { continue }
-            if blocked || video.file.size > available {
+            let files = (title.poster.map { [$0] } ?? []) + title.subtitles + [title.video]
+            let missingFiles = files.compactMap { missing(title.itemId, $0) }
+            guard !missingFiles.isEmpty else { continue }
+            if plan.wantNow == nil, wantOrder[title.itemId] != nil,
+               missingFiles.contains(where: { $0.file == title.video }) { plan.wantNow = title.itemId }
+            let toSend = missingFiles.filter { input.queued[$0.path] == nil }
+            guard !toSend.isEmpty else { continue }
+            let bytes = toSend.reduce(0) { $0 + $1.file.size }
+            if blocked || bytes > available {
                 blocked = true
                 plan.waitingForSpace.append(title.itemId)
                 continue
             }
-            video.needs = plan.smallFiles.filter { $0.itemId == title.itemId }.map(\.path)
-            plan.videos.append(video)
-            available -= video.file.size
+            plan.uploads += toSend
+            available -= bytes
         }
         return plan
     }

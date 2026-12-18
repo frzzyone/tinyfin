@@ -89,28 +89,28 @@ or `sub.<index>.<lang>[.forced][.default].srt|.sup`, with `und` for a track with
 - **WHEN** a download has a forced English SRT track at index 3
 - **THEN** it is sent as `<itemId>/sub.3.eng.forced.srt`
 
-### Requirement: Poster and subtitles before the video
-A title's poster and subtitles SHALL be in the car before its video is sent, sent during the sync
-itself rather than in the background. A video whose subtitles didn't arrive SHALL wait for the
-next sync.
-
-#### Scenario: Subtitles first
-- **WHEN** a sync sends a new title
-- **THEN** its poster and subtitles arrive before its video starts sending
-
-### Requirement: Videos send in the background, in watch order
-Videos SHALL be sent one at a time in a background upload session that carries on while the app is
-suspended or the phone is locked. The order SHALL be: titles tapped Play on the car first (newest
-first), then the Next up episode of each series, then films started on the phone, then the rest;
-smaller files first among equals.
+### Requirement: Everything sends in the background, title by title
+Every file SHALL be sent in background uploads that carry on while the app is suspended or the
+phone is locked, title by title: a title's poster and subtitles are queued just before its video.
+Small files (under 16 MB) SHALL go several at a time, large ones one at a time. The car gets the
+subtitle files the phone holds, no more.
 
 #### Scenario: Locked phone
 - **WHEN** the user locks the phone during a sync
-- **THEN** the queued videos keep sending
+- **THEN** the queued posters, subtitles and videos keep sending
 
-#### Scenario: Next up first
+#### Scenario: A title's files
+- **WHEN** a title with a poster and two subtitle files is sent
+- **THEN** its poster and subtitles are queued just before its video, not behind other titles' videos
+
+### Requirement: Sending order
+Titles SHALL be sent in this order: titles tapped Play on the car first (newest first), then the
+Next up episode of each series, then titles started on the phone, then the rest; smaller videos
+first among equals.
+
+#### Scenario: Watch order
 - **WHEN** the phone holds a series' Next up episode and an unstarted film, neither in the car
-- **THEN** the episode is queued before the film
+- **THEN** the episode's files are queued before the film's
 
 ### Requirement: Only what fits, once, with limited retries
 A sync SHALL hand over only what fits in the car's free space less its reserve and less what is
@@ -132,8 +132,9 @@ full, before or after receiving a file, SHALL stop the queue and show "Car box i
 
 ### Requirement: Play in the car before it has arrived
 A title tapped Play on the car that isn't complete there SHALL be sent next whenever the app is
-awake (in the foreground, or running the Sync to Car intent): the app SHALL stop the video being
-sent unless it is more than 80% sent, send the wanted one, then queue the stopped one again.
+awake (in the foreground, or running the Sync to Car intent), ahead of every other title's files,
+posters and subtitles included: the app SHALL stop the video being sent unless it is more than 80%
+sent, send the wanted title, then queue the stopped one again.
 
 #### Scenario: Tapped in the car while the phone is open
 - **WHEN** the user taps Play on the car for a title not yet sent and the app is in the foreground

@@ -178,6 +178,15 @@ extension JellyfinClient {
         return (object?["CustomPrefs"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
     }
 
+    /// The subtitle language set in the user's Jellyfin profile (an ISO 639-2 code such as "eng"),
+    /// or nil when none is set.
+    public func subtitleLanguagePreference() async throws -> String? {
+        let data = try await send(makeRequest("GET", "/Users/\(try requireUserId())"))
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let value = (object?["Configuration"] as? [String: Any])?["SubtitleLanguagePreference"] as? String
+        return value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// Replaces the whole set under `id` (Jellyfin keeps no other part of it).
     public func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
         let body = try JSONSerialization.data(withJSONObject: ["Id": id, "Client": JellyfinKitInfo.clientName,
