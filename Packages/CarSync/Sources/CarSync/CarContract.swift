@@ -122,12 +122,15 @@ public struct CarCatalogItem: Codable, Equatable, Sendable {
     public var lastPlayedAt: Int64?
     /// v1.3, optional, episodes only: the Jellyfin series id, to group episodes by series.
     public var seriesId: String?
+    /// v1.3, optional, episodes only: when any episode of the series was last watched, on any
+    /// device, deleted episodes included (epoch ms).
+    public var seriesLastPlayedAt: Int64?
 
     public init(itemId: String, kind: Kind, title: String, year: Int? = nil, series: String? = nil,
                 season: Int? = nil, episode: Int? = nil, runtimeMs: Int64, video: CarFileRef,
                 subs: [CarSubtitleRef] = [], poster: CarFileRef? = nil, progressive: Bool = true,
                 resumeMs: Int64 = 0, played: Bool = false, addedAt: Int64? = nil, lastPlayedAt: Int64? = nil,
-                seriesId: String? = nil) {
+                seriesId: String? = nil, seriesLastPlayedAt: Int64? = nil) {
         self.itemId = itemId
         self.kind = kind
         self.title = title
@@ -145,6 +148,7 @@ public struct CarCatalogItem: Codable, Equatable, Sendable {
         self.addedAt = addedAt
         self.lastPlayedAt = lastPlayedAt
         self.seriesId = seriesId
+        self.seriesLastPlayedAt = seriesLastPlayedAt
     }
 }
 

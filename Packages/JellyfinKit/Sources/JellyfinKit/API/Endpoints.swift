@@ -168,6 +168,17 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// When the user last watched any episode of a series, on any device: its most recently played
+    /// episode's date (Jellyfin's text, up to seven fraction digits), or nil when none was watched.
+    /// Not only finished episodes: one watched halfway last night counts.
+    public func seriesLastPlayedDate(seriesId: String) async throws -> String? {
+        let result: ItemsResult = try await get("/Items", query: [
+            "userId": try requireUserId(), "parentId": seriesId, "recursive": "true", "includeItemTypes": "Episode",
+            "sortBy": "DatePlayed", "sortOrder": "Descending", "limit": "1", "enableUserData": "true",
+        ])
+        return result.items.first?.userData?.lastPlayedDate
+    }
+
     /// Tinyfin's own strings on the server, per user: Jellyfin's display preferences for client
     /// `Tinyfin` under `id`, which no library view or other client shows. Read with
     /// JSONSerialization, as the key strategy would change the keys' case.

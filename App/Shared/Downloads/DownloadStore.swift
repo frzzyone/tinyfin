@@ -101,6 +101,12 @@ final class DownloadStore {
 
     static let carRemovalsCap = 2000
 
+    /// When each downloaded series was last watched, as Jellyfin said at the last refresh.
+    var seriesLastPlayed: [String: String] {
+        get { (try? decoder.decode([String: String].self, from: Data(contentsOf: root.appendingPathComponent("series-last-played.json")))) ?? [:] }
+        set { try? encoder.encode(newValue).write(to: root.appendingPathComponent("series-last-played.json"), options: .atomic) }
+    }
+
     /// The subtitle language in the user's Jellyfin profile, as of the last sync ("" when unset).
     var subtitleLanguage: String? {
         get { try? String(contentsOf: root.appendingPathComponent("subtitle-language"), encoding: .utf8) }

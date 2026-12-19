@@ -152,7 +152,8 @@ final class CarSyncModel {
         }
         let wants = try await client.want()
         let queued = await transfer?.queued() ?? [:]
-        let titles = CarTitles.make(downloads.records, store: downloads.store, probe: downloads.probe)
+        let titles = CarTitles.make(downloads.records, store: downloads.store, probe: downloads.probe,
+                                    seriesLastPlayed: downloads.seriesLastPlayedLookup())
         let carAccount = (defaults.data(forKey: Key.account(info.boxId))).flatMap { try? JSONDecoder().decode(CarAccount.self, from: $0) }
         let plan = CarPlan.make(.init(titles: titles, carFiles: files, partials: listing.partial ?? [], info: info,
                                       removals: Set(downloads.store.carRemovals),

@@ -81,6 +81,27 @@ final class CustomPreferencesTests: XCTestCase {
         XCTAssertEqual(body["Client"] as? String, "Tinyfin")
     }
 
+    func testSeriesLastPlayedDate() async throws {
+        let server = StubServer()
+        server.on("GET", "/Items", json: #"{"Items":[{"Id":"e5","Name":"Five","Type":"Episode","UserData":{"Played":true,"LastPlayedDate":"2026-12-18T21:04:05.1234567Z"}}],"TotalRecordCount":1}"#)
+        let date = try await server.client().seriesLastPlayedDate(seriesId: "silo")
+        XCTAssertEqual(date, "2026-12-18T21:04:05.1234567Z")
+        let request = server.lastRequest(path: "/Items")
+        XCTAssertEqual(queryValue(request, "parentId"), "silo")
+        XCTAssertEqual(queryValue(request, "sortBy"), "DatePlayed")
+        XCTAssertEqual(queryValue(request, "sortOrder"), "Descending")
+        XCTAssertEqual(queryValue(request, "limit"), "1")
+        XCTAssertEqual(queryValue(request, "userId"), "user1")
+        XCTAssertEqual(queryValue(request, "includeItemTypes"), "Episode")
+        XCTAssertEqual(queryValue(request, "recursive"), "true")
+        XCTAssertNil(queryValue(request, "filters"), "half-watched episodes count too")
+
+        let none = StubServer()
+        none.on("GET", "/Items", json: #"{"Items":[],"TotalRecordCount":0}"#)
+        let unwatched = try await none.client().seriesLastPlayedDate(seriesId: "silo")
+        XCTAssertNil(unwatched)
+    }
+
     func testSubtitleLanguagePreference() async throws {
         let server = StubServer()
         server.on("GET", "/Users/user1", json: #"{"Id":"user1","Name":"x","Configuration":{"SubtitleLanguagePreference":"vie","SubtitleMode":"Default"}}"#)

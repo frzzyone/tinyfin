@@ -40,17 +40,20 @@ final class CarContractTests: XCTestCase {
     func testVersionOnePointThreeFields() throws {
         let item = CarCatalogItem(itemId: "0123456789abcdef0123456789abcdef", kind: .episode, title: "Pilot", runtimeMs: 1,
                                   video: CarFileRef(name: "video.ts", size: 2), addedAt: 1_766_000_000_000,
-                                  lastPlayedAt: 1_766_000_500_000, seriesId: "fedcba9876543210fedcba9876543210")
+                                  lastPlayedAt: 1_766_000_500_000, seriesId: "fedcba9876543210fedcba9876543210",
+                                  seriesLastPlayedAt: 1_765_900_000_000)
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as! [String: Any]
         XCTAssertEqual(object["addedAt"] as? Int64, 1_766_000_000_000)
         XCTAssertEqual(object["lastPlayedAt"] as? Int64, 1_766_000_500_000)
         XCTAssertEqual(object["seriesId"] as? String, "fedcba9876543210fedcba9876543210")
+        XCTAssertEqual(object["seriesLastPlayedAt"] as? Int64, 1_765_900_000_000)
         let film = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
             CarCatalogItem(itemId: "0123456789abcdef0123456789abcdef", kind: .movie, title: "F", runtimeMs: 1,
                            video: CarFileRef(name: "video.ts", size: 2)))) as! [String: Any]
         XCTAssertNil(film["seriesId"], "absent, not null, when unknown")
         XCTAssertNil(film["addedAt"])
         XCTAssertNil(film["lastPlayedAt"])
+        XCTAssertNil(film["seriesLastPlayedAt"])
     }
 
     func testCatalogItemOptionalFieldsMayBeMissing() throws {

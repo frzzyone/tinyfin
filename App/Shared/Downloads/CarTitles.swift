@@ -10,7 +10,8 @@ enum CarTitles {
     /// rest, newest download first. A title tapped Play on the car goes ahead of all of them
     /// (`CarPlan`).
     static func make(_ records: [DownloadRecord], store: DownloadStore,
-                     probe: (URL) throws -> (start: Double, duration: Double?)) -> [CarTitle] {
+                     probe: (URL) throws -> (start: Double, duration: Double?),
+                     seriesLastPlayed: (String) -> Date? = { _ in nil }) -> [CarTitle] {
         let done = records.filter(\.isDone)
         let nextUp = nextUnwatchedEpisodes(done)
         let ordered = done.sorted { a, b in
@@ -30,7 +31,7 @@ enum CarTitles {
             }
         }
         return ordered.enumerated().compactMap { index, record in
-            title(record, store: store, probe: probe, rank: index)
+            title(record, store: store, probe: probe, rank: index, seriesLastPlayed: seriesLastPlayed)
         }
     }
 
@@ -48,7 +49,8 @@ enum CarTitles {
     }
 
     static func title(_ record: DownloadRecord, store: DownloadStore,
-                      probe: (URL) throws -> (start: Double, duration: Double?), rank: Int) -> CarTitle? {
+                      probe: (URL) throws -> (start: Double, duration: Double?), rank: Int,
+                      seriesLastPlayed: (String) -> Date? = { _ in nil }) -> CarTitle? {
         let item = record.item
         guard CarNames.isItemId(item.id), let videoName = CarNames.video(forMediaFile: record.mediaFile) else { return nil }
         let videoURL = store.file(record.id, record.mediaFile)
@@ -84,7 +86,9 @@ enum CarTitles {
             resumeMs: max(0, (item.userData?.playbackPositionTicks ?? 0) / 10_000), played: item.userData?.played == true,
             addedAt: Int64(((record.finished ?? record.added).timeIntervalSince1970 * 1000).rounded()),
             lastPlayedAt: lastPlayed(record).map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) },
-            seriesId: item.type == .episode ? item.seriesId : nil)
+            seriesId: item.type == .episode ? item.seriesId : nil,
+            seriesLastPlayedAt: item.type == .episode
+                ? item.seriesId.flatMap(seriesLastPlayed).map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } : nil)
         return CarTitle(item: catalogItem, video: CarLocalFile(name: videoName, size: videoSize, url: videoURL),
                         subtitles: subtitles, poster: poster, rank: rank)
     }

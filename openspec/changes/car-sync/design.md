@@ -294,6 +294,13 @@ Per catalog item, each optional; the box falls back when absent:
 - `lastPlayedAt` (number, epoch ms): the download's last played date (phone, car via the phone, or
   Jellyfin). The box takes the later of its own and this.
 - `seriesId` (string, episodes only): the Jellyfin series id. Box fallback: the series name.
+- `seriesLastPlayedAt` (number, epoch ms, episodes only; added 2026-12-19, the user agreed in the
+  tinybox session): when any episode of the series was last watched on any device, including
+  episodes the phone already deleted. The phone asks Jellyfin for the series' most recently played
+  episode (any, not only finished ones) at the 15-minute refresh, keeps the answers for series still
+  downloaded (cleared at sign-out, never written after one), and sends the latest of that, its own
+  episodes' dates and unsent viewing. The box uses it to order started shows and to count a show
+  as started when its watched episodes are gone.
 
 The phone also changed for this:
 - Sending order (`CarTitles.make`, `rank` = position): titles in progress, most recently watched

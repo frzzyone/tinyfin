@@ -334,6 +334,13 @@ final class DownloadsTests: XCTestCase {
         var nextUpRow: [BaseItem] = []
         var subtitleLanguage: String?
         func subtitleLanguagePreference() async throws -> String? { subtitleLanguage }
+        var seriesWatched: [String: String] = [:]
+        var onSeriesQuery: (() -> Void)?
+        func seriesLastPlayedDate(seriesId: String) async throws -> String? {
+            onSeriesQuery?()
+            try await Task.sleep(nanoseconds: 50_000_000)
+            return seriesWatched[seriesId]
+        }
         var coming: [String: [BaseItem]] = [:]
         var ended: [String] = []
         var userData: [String: UserItemData] = [:]
@@ -714,6 +721,45 @@ final class DownloadsTests: XCTestCase {
         server.userData["silo"] = UserItemData(playbackPositionTicks: Ticks.from(seconds: 900), lastPlayedDate: "2099-01-01T00:00:00.0000000Z")
         await reloaded.sync()
         XCTAssertEqual(reloaded.record("silo")?.item.userData?.playbackPositionTicks, Ticks.from(seconds: 300))
+    }
+
+    func testASeriesKnowsWhenItWasLastWatched() async throws {
+        var episode = film("s2e1", bitrate: 4_000_000)
+        episode.type = .episode
+        episode.seriesId = "silo"
+        server.streams["s2e1"] = stream(episode, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(episode)
+        try await finish(downloads, "s2e1")
+        XCTAssertNil(downloads.seriesLastPlayed("silo"))
+        // Season 1 was watched on the TV and its episodes are gone from the phone.
+        server.seriesWatched["silo"] = "2026-12-10T20:00:00.0000000Z"
+        await downloads.sync()
+        XCTAssertEqual(downloads.seriesLastPlayed("silo"), ISO8601DateFormatter().date(from: "2026-12-10T20:00:00Z"))
+        // Watching on the phone since is later.
+        downloads.played("s2e1", position: 60, stopped: false)
+        XCTAssertGreaterThan(try XCTUnwrap(downloads.seriesLastPlayed("silo")), ISO8601DateFormatter().date(from: "2026-12-10T20:00:00Z")!)
+        XCTAssertNil(downloads.seriesLastPlayed("other"))
+
+        // Marked unwatched on the server: the stored date goes at the next refresh (after 15 min).
+        server.seriesWatched["silo"] = nil
+        await downloads.signOut()
+        XCTAssertNil(downloads.seriesLastPlayed("silo"), "sign-out forgets it")
+    }
+
+    func testASeriesDateFromBeforeASignOutIsNotKept() async throws {
+        var episode = film("s2e1", bitrate: 4_000_000)
+        episode.type = .episode
+        episode.seriesId = "silo"
+        server.streams["s2e1"] = stream(episode, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(episode)
+        try await finish(downloads, "s2e1")
+        server.seriesWatched["silo"] = "2026-12-10T20:00:00.0000000Z"
+        server.onSeriesQuery = { Task { @MainActor in await downloads.signOut() } }
+        await downloads.sync()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(downloads.store.seriesLastPlayed, [:])
     }
 
     func testAFinishedDownloadKnowsWhen() async throws {

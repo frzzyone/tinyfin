@@ -33,10 +33,13 @@ protocol DownloadServer: ProgressServer {
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws
     /// The subtitle language in the user's Jellyfin profile, if set.
     func subtitleLanguagePreference() async throws -> String?
+    /// When the user last watched any episode of the series (Jellyfin's date text), if ever.
+    func seriesLastPlayedDate(seriesId: String) async throws -> String?
 }
 
 extension DownloadServer {
     func subtitleLanguagePreference() async throws -> String? { nil }
+    func seriesLastPlayedDate(seriesId: String) async throws -> String? { nil }
 }
 
 /// Films and episodes on the phone: starting, finishing, retrying and deleting downloads, sending
@@ -76,6 +79,8 @@ final class Downloads {
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
     @ObservationIgnored private var lastProgressRefresh: Date?
+    /// Counts sign-outs, so work started before one doesn't write after it.
+    @ObservationIgnored private var accountGeneration = 0
     /// Tries for a server copy before giving up: each is a full new encode.
     static let copyAttempts = 3
 
@@ -180,6 +185,37 @@ final class Downloads {
             guard remoteDate > local else { continue }
             updated.item.userData = remote
             save(updated)
+        }
+        // And each downloaded series as a whole: its watched episodes may be gone from the phone.
+        let generation = accountGeneration
+        let series = Set(records.filter(\.isDone).compactMap(\.item.seriesId))
+        var known = store.seriesLastPlayed.filter { series.contains($0.key) }   // only series still downloaded
+        for seriesId in series {
+            do { known[seriesId] = try await server.seriesLastPlayedDate(seriesId: seriesId) }   // nil: never watched (or marked unwatched)
+            catch { continue }   // keep the last answer
+        }
+        // A sign-out meanwhile: these dates were the previous user's.
+        guard generation == accountGeneration else { return }
+        store.seriesLastPlayed = known
+    }
+
+    /// When the user last watched any episode of a series: the latest of what the server said and
+    /// what the phone has seen since (its downloads, and viewing not sent yet).
+    func seriesLastPlayed(_ seriesId: String) -> Date? {
+        seriesLastPlayedLookup()(seriesId)
+    }
+
+    /// `seriesLastPlayed` for many series at once: the store is read once.
+    func seriesLastPlayedLookup() -> (String) -> Date? {
+        let stored = store.seriesLastPlayed
+        let records = self.records
+        let entries = queue.entries
+        return { seriesId in
+            let episodes = records.filter { $0.item.seriesId == seriesId }
+            let dates = [stored[seriesId].flatMap(ProgressQueue.date)]
+                + episodes.map { $0.item.userData?.lastPlayedDate.flatMap(ProgressQueue.date) }
+                + episodes.map { entries[$0.id]?.watched }
+            return dates.compactMap { $0 }.max()
         }
     }
 
@@ -439,6 +475,8 @@ final class Downloads {
                 Task.detached { try? await server.endEncoding(playSessionId: session) }
             }
         }
+        accountGeneration += 1
+        lastProgressRefresh = nil
         store.deleteAll()
         queue = ProgressQueue(url: store.root.appendingPathComponent("progress.json"))
         records = []
@@ -576,6 +614,7 @@ struct JellyfinDownloadServer: DownloadServer {
     func resumeItems(limit: Int) async throws -> [BaseItem] { try await client.resumeItems(limit: limit, withMediaSources: true) }
     func endEncoding(playSessionId: String) async throws { try await client.endEncoding(playSessionId: playSessionId) }
     func subtitleLanguagePreference() async throws -> String? { try await client.subtitleLanguagePreference() }
+    func seriesLastPlayedDate(seriesId: String) async throws -> String? { try await client.seriesLastPlayedDate(seriesId: seriesId) }
     func customPreferences(id: String) async throws -> [String: String] { try await client.customPreferences(id: id) }
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws {
         try await client.setCustomPreferences(preferences, id: id)

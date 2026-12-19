@@ -133,6 +133,12 @@ final class CarTitlesTests: XCTestCase {
 
         XCTAssertEqual(make().map(\.item.title), titles.map(\.item.title), "the same order every time")
 
+        let watched = ISO8601DateFormatter().date(from: "2026-12-10T20:00:00Z")!
+        let withSeries = CarTitles.make(store.records(), store: store, probe: { _ in (0, nil) },
+                                        seriesLastPlayed: { $0 == "silo" ? watched : nil })
+        XCTAssertEqual(withSeries.first { $0.item.title == "s2e1" }?.item.seriesLastPlayedAt, Int64(watched.timeIntervalSince1970 * 1000))
+        XCTAssertNil(withSeries.first { $0.item.title == "new-film" }?.item.seriesLastPlayedAt, "films don't carry it")
+
         let film = try XCTUnwrap(titles.first { $0.item.title == "new-film" })
         XCTAssertEqual(film.item.addedAt, Int64((base.timeIntervalSince1970 + 30 * 60) * 1000))
         XCTAssertNil(film.item.seriesId)
