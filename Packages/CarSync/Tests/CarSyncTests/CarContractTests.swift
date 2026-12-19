@@ -54,6 +54,13 @@ final class CarContractTests: XCTestCase {
         XCTAssertNil(film["addedAt"])
         XCTAssertNil(film["lastPlayedAt"])
         XCTAssertNil(film["seriesLastPlayedAt"])
+
+        let subs = try JSONSerialization.jsonObject(with: JSONEncoder().encode([
+            CarSubtitleRef(name: "sub.3.eng.srt", size: 1, lang: "eng", forced: false, isDefault: false, sdh: true),
+            CarSubtitleRef(name: "sub.4.eng.srt", size: 1, lang: "eng", forced: false, isDefault: false),
+        ])) as! [[String: Any]]
+        XCTAssertEqual(subs[0]["sdh"] as? Bool, true)
+        XCTAssertNil(subs[1]["sdh"], "omitted when false")
     }
 
     func testCatalogItemOptionalFieldsMayBeMissing() throws {

@@ -301,6 +301,10 @@ Per catalog item, each optional; the box falls back when absent:
   downloaded (cleared at sign-out, never written after one), and sends the latest of that, its own
   episodes' dates and unsent viewing. The box uses it to order started shows and to count a show
   as started when its watched episodes are gone.
+- `subs[].sdh` (boolean, sent only when true; added 2026-12-19, the user agreed in the tinybox
+  session): the track is for the hard of hearing. From Jellyfin's `IsHearingImpaired`, or when the
+  server leaves it unset, "SDH", "CC" or "hearing impaired" as whole words in the track's title.
+  File names don't change, so nothing in the car is sent again. The box shows "English (SDH)".
 
 The phone also changed for this:
 - Sending order (`CarTitles.make`, `rank` = position): titles in progress, most recently watched

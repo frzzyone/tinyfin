@@ -27,4 +27,25 @@ final class SubtitleLanguagesTests: XCTestCase {
         XCTAssertTrue(SubtitleLanguages.keep(track("spa", isDefault: true), languages: languages))
         XCTAssertTrue(SubtitleLanguages.keep(track("spa"), languages: []), "no list: every track")
     }
+
+    func testHearingImpairedFromTheFlagOrTheTitle() throws {
+        func track(_ title: String?, display: String? = nil, flag: Bool? = nil) -> MediaStream {
+            var stream = MediaStream(type: .subtitle, index: 0, codec: "subrip")
+            stream.title = title
+            stream.displayTitle = display
+            stream.isHearingImpaired = flag
+            return stream
+        }
+        XCTAssertTrue(track(nil, flag: true).isForHearingImpaired)
+        XCTAssertFalse(track("SDH", flag: false).isForHearingImpaired, "the server's flag wins")
+        XCTAssertTrue(track("English SDH").isForHearingImpaired)
+        XCTAssertTrue(track(nil, display: "English - CC - SUBRIP").isForHearingImpaired)
+        XCTAssertTrue(track("For the Hearing Impaired").isForHearingImpaired)
+        XCTAssertFalse(track("Accents").isForHearingImpaired, "cc inside a word doesn't count")
+        XCTAssertFalse(track("English").isForHearingImpaired)
+        XCTAssertFalse(track(nil).isForHearingImpaired)
+        // Jellyfin's JSON key.
+        let decoded = try JSONCoding.decoder.decode(MediaStream.self, from: Data(#"{"Type":"Subtitle","Index":3,"IsHearingImpaired":true}"#.utf8))
+        XCTAssertEqual(decoded.isHearingImpaired, true)
+    }
 }

@@ -69,7 +69,8 @@ enum CarTitles {
                                              isDefault: stream.isDefault == true, picture: picture)
                 subtitles.append(CarLocalFile(name: name, size: bytes, url: url))
                 subtitleRefs.append(CarSubtitleRef(name: name, size: bytes, lang: CarNames.language(stream.language),
-                                                   forced: stream.isForced == true, isDefault: stream.isDefault == true))
+                                                   forced: stream.isForced == true, isDefault: stream.isDefault == true,
+                                                   sdh: stream.isForHearingImpaired))
             }
         }
 

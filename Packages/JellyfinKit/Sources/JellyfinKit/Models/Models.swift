@@ -222,6 +222,7 @@ public struct MediaStream: Codable, Sendable, Equatable {
     public var isExternal: Bool?
     public var isDefault: Bool?
     public var isForced: Bool?
+    public var isHearingImpaired: Bool?
     public var isTextSubtitleStream: Bool?
     public var deliveryMethod: String?
     public var deliveryUrl: String?
@@ -237,6 +238,14 @@ public struct MediaStream: Codable, Sendable, Equatable {
         self.type = type
         self.index = index
         self.codec = codec
+    }
+
+    /// Subtitles for the hard of hearing (SDH): Jellyfin's flag, or, when the server leaves it
+    /// unset, "SDH", "CC" or "hearing impaired" as whole words in the track's title.
+    public var isForHearingImpaired: Bool {
+        if let flag = isHearingImpaired { return flag }
+        let text = [title, displayTitle].compactMap { $0 }.joined(separator: " ")
+        return text.range(of: #"\b(sdh|cc|hearing[ -]impaired)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Image-based subtitle formats that must be burned in by the server.

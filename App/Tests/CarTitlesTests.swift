@@ -43,6 +43,7 @@ final class CarTitlesTests: XCTestCase {
         var english = MediaStream(type: .subtitle, index: 3, codec: "subrip")
         english.language = "eng"
         english.isForced = true
+        english.title = "English SDH"
         var pgs = MediaStream(type: .subtitle, index: 4, codec: "pgssub")
         pgs.language = nil
         pgs.isDefault = true
@@ -64,6 +65,7 @@ final class CarTitlesTests: XCTestCase {
         XCTAssertEqual(title.subtitles.map(\.name), ["sub.3.eng.forced.srt", "sub.4.und.default.sup"])
         XCTAssertEqual(title.item.subs.map(\.size), [10, 20])
         XCTAssertEqual(title.item.subs.map(\.lang), ["eng", "und"])
+        XCTAssertEqual(title.item.subs.map(\.sdh), [true, nil], "names unchanged; only the catalog says SDH")
         XCTAssertEqual(title.poster?.size, 30)
         XCTAssertEqual(title.rank, 0, "the only title, first")
     }

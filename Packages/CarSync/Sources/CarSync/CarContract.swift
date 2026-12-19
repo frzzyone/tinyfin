@@ -73,15 +73,18 @@ public struct CarSubtitleRef: Codable, Equatable, Sendable {
     public var lang: String
     public var forced: Bool
     public var isDefault: Bool
+    /// v1.3, optional: for the hard of hearing. Sent only when true.
+    public var sdh: Bool?
 
-    enum CodingKeys: String, CodingKey { case name, size, lang, forced, isDefault = "default" }
+    enum CodingKeys: String, CodingKey { case name, size, lang, forced, isDefault = "default", sdh }
 
-    public init(name: String, size: Int64, lang: String, forced: Bool, isDefault: Bool) {
+    public init(name: String, size: Int64, lang: String, forced: Bool, isDefault: Bool, sdh: Bool = false) {
         self.name = name
         self.size = size
         self.lang = lang
         self.forced = forced
         self.isDefault = isDefault
+        self.sdh = sdh ? true : nil
     }
 }
 
