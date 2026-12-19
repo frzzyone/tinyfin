@@ -927,6 +927,39 @@ final class SendToPhoneTests: XCTestCase {
         XCTAssertTrue(SendToPhone.hasPhone(["phone": "2026-11-29T08:00:00Z"]))
     }
 
+    func testASeriesQueuesItsNextThreeUnwatched() {
+        func episodes(watched: Int, halfway: Int? = nil, count: Int = 10) -> [BaseItem] {
+            (1...count).map { n in
+                var episode = BaseItem(id: "e\(n)", name: "E\(n)", type: .episode)
+                episode.indexNumber = n
+                episode.parentIndexNumber = 1
+                if n <= watched { episode.userData = UserItemData(played: true) }
+                if n == halfway { episode.userData = UserItemData(playbackPositionTicks: 6_000_000_000, played: false) }
+                return episode
+            }
+        }
+        let phone: [String: String] = ["phone": "2026-12-01T00:00:00Z"]
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: phone).map(\.id), ["e4", "e5", "e6"])
+        // Pressing again: those three are queued now.
+        let queued = SendToPhone.setting(["e4", "e5", "e6"], queued: true, in: phone)
+        XCTAssertEqual(SendToPhone.queued(queued), ["e4", "e5", "e6"], "in order")
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: queued).map(\.id), ["e7", "e8", "e9"])
+        // One in progress comes first.
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 1, halfway: 2), prefs: phone).map(\.id), ["e2", "e3", "e4"])
+        // Never started: from the first.
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 0), prefs: phone).map(\.id), ["e1", "e2", "e3"])
+        // Already on the phone: skipped.
+        var held = phone
+        held["have.e4"] = "1"
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: held).map(\.id), ["e5", "e6", "e7"])
+        // Nothing left.
+        XCTAssertTrue(SendToPhone.seriesPicks(episodes(watched: 10), prefs: phone).isEmpty)
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 8), prefs: phone).map(\.id), ["e9", "e10"])
+        // Offered for a series once there is a phone.
+        XCTAssertTrue(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: phone))
+        XCTAssertFalse(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: [:]))
+    }
+
     func testTheMacAddsAndRemovesOneItemAndWritesOnlyTheQueue() {
         let now = ISO8601DateFormatter().date(from: "2026-11-30T12:00:00Z")!
         let added = SendToPhone.setting("c", queued: true, in: read, now: now)

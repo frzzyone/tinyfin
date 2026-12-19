@@ -31,6 +31,29 @@ enum SendToPhone {
         hasPhone(prefs) && (item.type == .movie || item.type == .episode)
     }
 
+    /// Whether a series' quick look offers Download next 3 to iPhone.
+    static func offersSeries(_ item: BaseItem, prefs: [String: String]) -> Bool {
+        hasPhone(prefs) && item.type == .series
+    }
+
+    /// How many episodes a press on a series queues.
+    static let seriesBatch = 3
+
+    /// A series' next episodes for the iPhone, from all its episodes in order: those in progress
+    /// first, then the unwatched ones after the last watched episode; none watched, none queued,
+    /// none already on the phone; `count` at most. Like Jellyfin's Next up, but it also starts a
+    /// series never watched and moves on past what is already queued.
+    static func seriesPicks(_ episodes: [BaseItem], prefs: [String: String], count: Int = seriesBatch) -> [BaseItem] {
+        func taken(_ episode: BaseItem) -> Bool { isQueued(episode.id, in: prefs) || isOnPhone(episode.id, in: prefs) }
+        func inProgress(_ episode: BaseItem) -> Bool {
+            episode.userData?.played != true && (episode.userData?.playbackPositionTicks ?? 0) > 0
+        }
+        let afterLastWatched = (episodes.lastIndex { $0.userData?.played == true }).map { $0 + 1 } ?? 0
+        let started = episodes.filter(inProgress)
+        let next = episodes[afterLastWatched...].filter { $0.userData?.played != true && !inProgress($0) }
+        return Array((started + next).filter { !taken($0) }.prefix(count))
+    }
+
     /// Queued item ids, oldest first.
     static func queued(_ prefs: [String: String]) -> [String] {
         prefs.filter { $0.key.hasPrefix(itemPrefix) }
@@ -40,8 +63,16 @@ enum SendToPhone {
 
     /// What the Mac writes to queue an item or take it back off.
     static func setting(_ itemId: String, queued: Bool, in prefs: [String: String], now: Date = Date()) -> [String: String] {
+        setting([itemId], queued: queued, in: prefs, now: now)
+    }
+
+    /// The same for several items in one write. They are stamped a second apart, in order, so the
+    /// phone takes them in that order (oldest first).
+    static func setting(_ itemIds: [String], queued: Bool, in prefs: [String: String], now: Date = Date()) -> [String: String] {
         var result = own(prefs)
-        result[itemPrefix + itemId] = queued ? stamp(now) : nil
+        for (offset, id) in itemIds.enumerated() {
+            result[itemPrefix + id] = queued ? stamp(now.addingTimeInterval(Double(offset))) : nil
+        }
         return result
     }
 

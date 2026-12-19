@@ -168,6 +168,15 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// All of a series' episodes, every season, in order, with the user's data; episodes missing
+    /// from the library left out.
+    public func allEpisodes(seriesId: String) async throws -> [BaseItem] {
+        let result: ItemsResult = try await get("/Shows/\(seriesId)/Episodes", query: [
+            "userId": try requireUserId(), "isMissing": "false", "fields": itemFields, "enableUserData": "true",
+        ])
+        return result.items
+    }
+
     /// When the user last watched any episode of a series, on any device: its most recently played
     /// episode's date (Jellyfin's text, up to seven fraction digits), or nil when none was watched.
     /// Not only finished episodes: one watched halfway last night counts.

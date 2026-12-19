@@ -81,6 +81,19 @@ final class CustomPreferencesTests: XCTestCase {
         XCTAssertEqual(body["Client"] as? String, "Tinyfin")
     }
 
+    func testAllEpisodesOfASeries() async throws {
+        let server = StubServer()
+        server.on("GET", "/Shows/silo/Episodes", json: #"{"Items":[{"Id":"e1","Name":"One","Type":"Episode","ParentIndexNumber":1,"IndexNumber":1,"UserData":{"Played":true}},{"Id":"e2","Name":"Two","Type":"Episode","ParentIndexNumber":1,"IndexNumber":2}],"TotalRecordCount":2}"#)
+        let episodes = try await server.client().allEpisodes(seriesId: "silo")
+        XCTAssertEqual(episodes.map(\.id), ["e1", "e2"])
+        XCTAssertEqual(episodes.first?.userData?.played, true)
+        let request = server.lastRequest(path: "/Shows/silo/Episodes")
+        XCTAssertEqual(queryValue(request, "userId"), "user1")
+        XCTAssertEqual(queryValue(request, "isMissing"), "false")
+        XCTAssertEqual(queryValue(request, "enableUserData"), "true")
+        XCTAssertNil(queryValue(request, "seasonId"), "every season")
+    }
+
     func testSeriesLastPlayedDate() async throws {
         let server = StubServer()
         server.on("GET", "/Items", json: #"{"Items":[{"Id":"e5","Name":"Five","Type":"Episode","UserData":{"Played":true,"LastPlayedDate":"2026-12-18T21:04:05.1234567Z"}}],"TotalRecordCount":1}"#)
