@@ -35,5 +35,5 @@ None.
 - JellyfinKit: a call for all of a series' episodes in order with the user's watched state.
 - App/Shared/Downloads/SendToPhone.swift: the pure choice of a series' next three, and queueing
   several titles in one write; tested.
-- App/macOS/Views/SendSeriesButton.swift: the series button and its confirmation, used by
+- App/macOS/Views/SendSeriesButton.swift: the series button (Download to phone, Queued for phone, On phone), used by
   QuickLookView.swift and SeriesPage.swift.

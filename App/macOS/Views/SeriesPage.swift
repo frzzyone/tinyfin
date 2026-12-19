@@ -12,6 +12,7 @@ struct SeriesPage: View {
     @State private var details: BaseItem?
     @State private var page: SeriesModel?
     @State private var sendError: String?
+    @State private var sendReload = 0
 
     private var shown: BaseItem { details ?? series }
 
@@ -44,9 +45,10 @@ struct SeriesPage: View {
         .onChange(of: model.player.status) { was, now in
             guard now == .idle || now == .ended, was != .idle else { return }
             Task { await page?.refresh() }
+            sendReload += 1
         }
         .onChange(of: browser.quickLook == nil) { _, closed in
-            if closed { Task { await page?.refresh() } }
+            if closed { Task { await page?.refresh() }; sendReload += 1 }
         }
     }
 
@@ -61,7 +63,7 @@ struct SeriesPage: View {
                 if let page {
                     ActionButton(title: page.watched ? "Mark unwatched" : "Mark watched") { Task { await page.mark(!page.watched) } }
                 }
-                SendSeriesButton(series: shown, error: $sendError)
+                SendSeriesButton(series: shown, error: $sendError, reload: sendReload)
             }
             if let error = page?.markError ?? sendError {
                 Text(error).font(.system(size: 13)).foregroundStyle(.red)

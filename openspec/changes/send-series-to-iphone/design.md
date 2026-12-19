@@ -12,7 +12,7 @@ series item only.
   user's data, take episodes in progress (position > 0, not played) first, then the unwatched
   episodes after the last played one; skip those queued or on the phone; three at most. It is the
   same idea as Jellyfin's Next up, decided on the Mac so it also works for a series never started
-  (from its first episode) and moves on past what is already queued.
+  (from its first episode) and skips what the phone already has.
 - **The episodes**: one request, `/Shows/{id}/Episodes` for the user, missing episodes left out,
   with user data (`JellyfinClient.allEpisodes(seriesId:)`).
 - **One write** for the three (`SendToPhone.setting(_ ids:queued:in:)`), read just before writing,
