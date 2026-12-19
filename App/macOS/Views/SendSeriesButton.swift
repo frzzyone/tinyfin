@@ -17,6 +17,9 @@ struct SendSeriesButton: View {
     @State private var prefs: [String: String]?
     @State private var episodes: [BaseItem]?
     @State private var busy = false
+    /// Counts finished presses: a load that read the queue before one finished doesn't show its
+    /// older state.
+    @State private var presses = 0
     /// The series shown now: a press still in flight when the quick look moves on shows nothing.
     @State private var current: String?
 
@@ -46,12 +49,14 @@ struct SendSeriesButton: View {
                 episodes = nil
             }
             let id = series.id
+            let pressesBefore = presses
             guard let client = model.client, series.type == .series,
                   let loaded = try? await client.customPreferences(id: SendToPhone.recordId),
                   !Task.isCancelled, current == id else { return }
             guard SendToPhone.offersSeries(series, prefs: loaded) else { prefs = loaded; return }
             // On a failed read (or no episodes) there is no button, rather than a wrong one.
-            guard let all = try? await client.allEpisodes(seriesId: id), !all.isEmpty, !Task.isCancelled, current == id else { return }
+            guard let all = try? await client.allEpisodes(seriesId: id), !all.isEmpty, !Task.isCancelled, current == id,
+                  !busy, presses == pressesBefore else { return }
             episodes = all
             prefs = loaded
             #if DEBUG
@@ -66,10 +71,10 @@ struct SendSeriesButton: View {
         let count: Int
     }
 
-    /// Does what the pressed label said: `queue` queues the next episodes, otherwise the series'
-    /// queued ones come off. Reads the episodes and the queue again first; if they already show
-    /// the other state (changed elsewhere since), it only updates the button. The write always
-    /// happens; only what it shows is dropped if the quick look has moved on.
+    /// Does what the pressed label said (`SendToPhone.seriesPress`), from a fresh read of the
+    /// episodes and the queue; if they already show the other state (changed elsewhere since), it
+    /// only updates the button. Moving on to another title in the quick look doesn't stop the
+    /// write; only the button update is dropped.
     private func press(queue: Bool) async {
         guard let client = model.client else { return }
         let id = series.id
@@ -79,15 +84,12 @@ struct SendSeriesButton: View {
             async let fresh = client.allEpisodes(seriesId: id)
             let read = try await client.customPreferences(id: SendToPhone.recordId)
             let all = try await fresh
-            let queued = SendToPhone.seriesQueued(all, prefs: read)
             var updated = read
-            if queue, queued.isEmpty {
-                updated = SendToPhone.setting(SendToPhone.seriesPicks(all, prefs: read).map(\.id), queued: true, in: read)
-                try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
-            } else if !queue, !queued.isEmpty {
-                updated = SendToPhone.setting(queued, queued: false, in: read)
-                try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
+            if let write = SendToPhone.seriesPress(queue: queue, episodes: all, prefs: read) {
+                try await client.setCustomPreferences(write, id: SendToPhone.recordId)
+                updated = write
             }
+            presses += 1
             guard current == id else { return }
             error = nil
             episodes = all

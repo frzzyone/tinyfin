@@ -65,6 +65,17 @@ enum SendToPhone {
         episodes.map(\.id).filter { isQueued($0, in: prefs) }
     }
 
+    /// What pressing a series' button writes, from a fresh read: `queue` (Download to phone) queues
+    /// the next episodes, otherwise (Queued for phone) its queued ones come off. Nil when the read
+    /// already shows the other state (changed elsewhere since the button was drawn): no write.
+    static func seriesPress(queue: Bool, episodes: [BaseItem], prefs: [String: String]) -> [String: String]? {
+        let queued = seriesQueued(episodes, prefs: prefs)
+        if queue {
+            return queued.isEmpty ? setting(seriesPicks(episodes, prefs: prefs).map(\.id), queued: true, in: prefs) : nil
+        }
+        return queued.isEmpty ? nil : setting(queued, queued: false, in: prefs)
+    }
+
     /// Queued item ids, oldest first.
     static func queued(_ prefs: [String: String]) -> [String] {
         prefs.filter { $0.key.hasPrefix(itemPrefix) }

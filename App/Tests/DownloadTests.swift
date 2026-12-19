@@ -993,6 +993,12 @@ final class SendToPhoneTests: XCTestCase {
         let taken = SendToPhone.taking(["e4", "e5", "e6"], holding: ["e4", "e5", "e6"], from: pressed)
         XCTAssertTrue(SendToPhone.seriesQueued(episodes(watched: 3), prefs: taken).isEmpty)
         XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: taken).map(\.id), ["e7", "e8", "e9"])
+        // A press does what its label said, or nothing when the read shows the other state.
+        let fresh = episodes(watched: 3)
+        XCTAssertEqual(SendToPhone.seriesPress(queue: true, episodes: fresh, prefs: phone).map(SendToPhone.queued), ["e4", "e5", "e6"])
+        XCTAssertNil(SendToPhone.seriesPress(queue: true, episodes: fresh, prefs: pressed), "Download while already queued: no write")
+        XCTAssertEqual(SendToPhone.seriesPress(queue: false, episodes: fresh, prefs: pressed).map(SendToPhone.queued), [])
+        XCTAssertNil(SendToPhone.seriesPress(queue: false, episodes: fresh, prefs: taken), "Queued after the phone took them: no write")
         // Offered for a series once there is a phone.
         XCTAssertTrue(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: phone))
         XCTAssertFalse(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: [:]))
