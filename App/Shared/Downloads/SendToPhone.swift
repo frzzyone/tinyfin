@@ -59,6 +59,12 @@ enum SendToPhone {
         return Array(candidates.filter { !taken($0) }.prefix(count))
     }
 
+    /// Which of a series' episodes are queued for the phone: while any are, its button reads
+    /// Queued for phone, and pressing it takes them off.
+    static func seriesQueued(_ episodes: [BaseItem], prefs: [String: String]) -> [String] {
+        episodes.map(\.id).filter { isQueued($0, in: prefs) }
+    }
+
     /// Queued item ids, oldest first.
     static func queued(_ prefs: [String: String]) -> [String] {
         prefs.filter { $0.key.hasPrefix(itemPrefix) }

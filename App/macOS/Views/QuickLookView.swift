@@ -16,8 +16,6 @@ struct QuickLookView: View {
     @State private var markError: String?
     /// The queue the iPhone takes from (`SendToPhone`), read with the item.
     @State private var sendPrefs: [String: String] = [:]
-    /// Which episodes the last press queued.
-    @State private var queuedNote: String?
 
     private var shown: BaseItem {
         var merged = details ?? item
@@ -70,8 +68,6 @@ struct QuickLookView: View {
                 }
                 if let markError {
                     Text(markError).font(.system(size: 13)).foregroundStyle(.red)
-                } else if let queuedNote {
-                    Text(queuedNote).font(.system(size: 13)).foregroundStyle(BrowserStyle.muted)
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 12) {
@@ -94,7 +90,7 @@ struct QuickLookView: View {
                                      icon: queued ? "checkmark" : "iphone") { Task { await send(!queued) } }
                             .disabled(marking)
                     } else if shown.type == .series {
-                        SendSeriesButton(series: shown, note: $queuedNote, error: $markError)
+                        SendSeriesButton(series: shown, error: $markError)
                     }
                     Spacer()
                 }
@@ -110,7 +106,6 @@ struct QuickLookView: View {
         .task(id: item.id) {
             details = nil
             markError = nil
-            queuedNote = nil
             guard let client = model.client else { return }
             async let prefs = try? client.customPreferences(id: SendToPhone.recordId)
             details = try? await client.item(id: item.id)

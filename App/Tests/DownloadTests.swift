@@ -984,6 +984,15 @@ final class SendToPhoneTests: XCTestCase {
         XCTAssertEqual(SendToPhone.seriesPicks([special(1), special(2)] + episodes(watched: 0), prefs: phone).map(\.id), ["e1", "e2", "e3"])
         XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3) + [special(1, played: true)], prefs: phone).map(\.id), ["e4", "e5", "e6"])
         XCTAssertEqual(SendToPhone.seriesPicks([special(1), special(2)], prefs: phone).map(\.id), ["s1", "s2"], "only specials: those")
+        // Queued for phone while any of the series' episodes are queued; pressing takes them off.
+        let pressed = SendToPhone.setting(SendToPhone.seriesPicks(episodes(watched: 3), prefs: phone).map(\.id), queued: true, in: phone)
+        XCTAssertEqual(SendToPhone.seriesQueued(episodes(watched: 3), prefs: pressed), ["e4", "e5", "e6"])
+        let unpressed = SendToPhone.setting(SendToPhone.seriesQueued(episodes(watched: 3), prefs: pressed), queued: false, in: pressed)
+        XCTAssertTrue(SendToPhone.seriesQueued(episodes(watched: 3), prefs: unpressed).isEmpty)
+        // Once the phone has taken them, the next ones.
+        let taken = SendToPhone.taking(["e4", "e5", "e6"], holding: ["e4", "e5", "e6"], from: pressed)
+        XCTAssertTrue(SendToPhone.seriesQueued(episodes(watched: 3), prefs: taken).isEmpty)
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: taken).map(\.id), ["e7", "e8", "e9"])
         // Offered for a series once there is a phone.
         XCTAssertTrue(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: phone))
         XCTAssertFalse(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: [:]))

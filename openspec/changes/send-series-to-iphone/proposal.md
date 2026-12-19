@@ -11,9 +11,9 @@ episode. The user wants the series' quick look to queue them in one press.
 - A series on the Mac, on its page and in its quick look, offers **Download to phone** (once an iPhone of the same
   user has synced). Pressing it queues the series' next three episodes not yet watched, not on the
   iPhone and not already queued: an episode in progress first, then the unwatched ones after the
-  last watched episode, in order (specials left out). Pressing it again queues the three after those.
-- It says which episodes it queued. When every episode is watched it queues the first ones again,
-  to rewatch.
+  last watched episode, in order (specials left out). Once the phone has them, it queues the three after those.
+- It then reads Queued for phone, like a film; pressing that takes them off the queue. When every
+  episode is watched it queues the first ones again, to rewatch.
 - The iPhone takes them as it takes any title the Mac queued; nothing changes on the phone.
 - **BREAKING (behaviour):** the requirement that a series' quick look has no Download to phone is
   replaced.

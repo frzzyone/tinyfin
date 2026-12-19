@@ -11,7 +11,6 @@ struct SeriesPage: View {
     let onPlay: (BaseItem, Bool) -> Void
     @State private var details: BaseItem?
     @State private var page: SeriesModel?
-    @State private var sendNote: String?
     @State private var sendError: String?
 
     private var shown: BaseItem { details ?? series }
@@ -62,12 +61,10 @@ struct SeriesPage: View {
                 if let page {
                     ActionButton(title: page.watched ? "Mark unwatched" : "Mark watched") { Task { await page.mark(!page.watched) } }
                 }
-                SendSeriesButton(series: shown, note: $sendNote, error: $sendError)
+                SendSeriesButton(series: shown, error: $sendError)
             }
             if let error = page?.markError ?? sendError {
                 Text(error).font(.system(size: 13)).foregroundStyle(.red)
-            } else if let sendNote {
-                Text(sendNote).font(.system(size: 13)).foregroundStyle(BrowserStyle.dim)
             }
             if let overview = shown.overview, !overview.isEmpty {
                 Text(overview).font(.system(size: 15)).lineSpacing(3).lineLimit(4)

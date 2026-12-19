@@ -54,15 +54,23 @@ queue without a download. A title SHALL stay queued while the phone cannot reach
 ## ADDED Requirements
 
 ### Requirement: Download a series' next episodes from the Mac
-A series' quick look and its page on the Mac SHALL offer Download to phone once an iPhone of
-the same user has synced. Pressing it SHALL queue the next three episodes not watched, not on the
-iPhone and not queued (one in progress first, then those after the last watched, then any before it;
-specials only when the series has nothing else) and
-say which. When every episode is watched it SHALL queue the first ones, to watch again.
+A series' page and quick look on the Mac SHALL offer Download to phone once an iPhone of the same
+user has synced, behaving like a film's: pressing it SHALL queue the next three episodes not
+watched, not on the phone and not queued (in progress first, then after the last watched, then any
+before it; specials only if there is nothing else; the first ones when all are watched) and read
+Queued for phone; pressing that SHALL take them off the queue.
 
 #### Scenario: A series
-- **WHEN** the user has watched S1E1–E3 of a series and presses Download to phone in its quick look
-- **THEN** S1E4, S1E5 and S1E6 are queued for the iPhone, and pressing again queues S1E7–E9
+- **WHEN** the user has watched S1E1–E3 of a series and presses Download to phone
+- **THEN** S1E4, S1E5 and S1E6 are queued, the button reads Queued for phone in place, and the page does not move
+
+#### Scenario: Change of mind on a series
+- **WHEN** the user presses Queued for phone on a series
+- **THEN** its queued episodes leave the queue and the button reads Download to phone again
+
+#### Scenario: The phone took them
+- **WHEN** the phone has downloaded S1E4–E6 and the user opens the series again
+- **THEN** the button reads Download to phone, and pressing it queues S1E7–E9
 
 #### Scenario: A series in progress
 - **WHEN** S2E2 is half watched and the user presses Download to phone
@@ -80,9 +88,9 @@ say which. When every episode is watched it SHALL queue the first ones, to watch
 - **WHEN** every episode of the series is watched and the user presses Download to phone
 - **THEN** S1E1, S1E2 and S1E3 are queued
 
-#### Scenario: The rest already on the phone
-- **WHEN** the series' remaining unwatched episodes are all on the phone or queued and the user presses Download to phone
-- **THEN** nothing is queued and it says every episode is already on the phone or queued
+#### Scenario: All on the phone
+- **WHEN** every episode the button would pick is already on the phone
+- **THEN** it reads On phone and can't be pressed, as for a film
 
 #### Scenario: Watched out of order
 - **WHEN** the finale is watched but S1E4–E9 are not, and the user presses Download to phone
