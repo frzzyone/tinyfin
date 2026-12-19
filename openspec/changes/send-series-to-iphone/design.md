@@ -17,8 +17,11 @@ series item only.
   with user data (`JellyfinClient.allEpisodes(seriesId:)`).
 - **One write** for the three (`SendToPhone.setting(_ ids:queued:in:)`), read just before writing,
   as for one title.
-- The button reads "Download next 3 to iPhone"; after a press the quick look shows "Queued S1 E4,
-  E5, E6 for iPhone". With nothing left: "Up to date on iPhone", disabled.
+- One `SendSeriesButton` on the series page and in its quick look, reading "Download to phone"
+  and always pressable. After a press a line names what it queued ("Queued for phone: S1 E4, S1 E5,
+  S1 E6"), or says every episode is already on the phone or queued. Picks: in progress, then
+  unwatched after the last watched, then unwatched before it; only when all are watched, the first
+  ones again. Specials are left out unless the series has nothing else.
 
 ## Risks / Trade-offs
 

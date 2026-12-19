@@ -8,7 +8,7 @@ import JellyfinKit
 ///
 /// A write replaces the whole set, so each side reads, changes its own keys and writes at once.
 /// ponytail: a Mac add and a phone take in the same moment can drop one of them (the Mac then
-/// offers Download to iPhone again); a Jellyfin playlist adds and removes atomically if it matters.
+/// offers Download to phone again); a Jellyfin playlist adds and removes atomically if it matters.
 enum SendToPhone {
     static let recordId = "tinyfin-send-to-iphone"
     static let phoneKey = "phone"
@@ -19,19 +19,19 @@ enum SendToPhone {
 
     static func isQueued(_ itemId: String, in prefs: [String: String]) -> Bool { prefs[itemPrefix + itemId] != nil }
 
-    /// Downloading or downloaded on the phone: the Mac shows On iPhone, not a button.
+    /// Downloading or downloaded on the phone: the Mac shows On phone, not a button.
     static func isOnPhone(_ itemId: String, in prefs: [String: String]) -> Bool { prefs[heldPrefix + itemId] != nil }
 
     static func held(_ prefs: [String: String]) -> Set<String> {
         Set(prefs.keys.filter { $0.hasPrefix(heldPrefix) }.map { String($0.dropFirst(heldPrefix.count)) })
     }
 
-    /// Whether the Mac offers Download to iPhone: a film or an episode, once an iPhone has synced.
+    /// Whether the Mac offers Download to phone: a film or an episode, once an iPhone has synced.
     static func offers(_ item: BaseItem, prefs: [String: String]) -> Bool {
         hasPhone(prefs) && (item.type == .movie || item.type == .episode)
     }
 
-    /// Whether a series' quick look offers Download next 3 to iPhone.
+    /// Whether a series (its page and its quick look) offers Download to phone.
     static func offersSeries(_ item: BaseItem, prefs: [String: String]) -> Bool {
         hasPhone(prefs) && item.type == .series
     }
@@ -39,19 +39,24 @@ enum SendToPhone {
     /// How many episodes a press on a series queues.
     static let seriesBatch = 3
 
-    /// A series' next episodes for the iPhone, from all its episodes in order: those in progress
-    /// first, then the unwatched ones after the last watched episode; none watched, none queued,
-    /// none already on the phone; `count` at most. Like Jellyfin's Next up, but it also starts a
-    /// series never watched and moves on past what is already queued.
-    static func seriesPicks(_ episodes: [BaseItem], prefs: [String: String], count: Int = seriesBatch) -> [BaseItem] {
+    /// A series' next episodes for the phone, from all its episodes in order: those in progress
+    /// first, then the unwatched ones after the last watched episode, then any unwatched one before
+    /// it (watched out of order). Only when every episode is watched, the first ones, to watch
+    /// again. Never one already queued or on the phone; `count` at most. Specials (season 0) are
+    /// left out, as Jellyfin's Next up does (Jellyfin lists them first), unless there is nothing else.
+    static func seriesPicks(_ all: [BaseItem], prefs: [String: String], count: Int = seriesBatch) -> [BaseItem] {
+        let regular = all.filter { $0.parentIndexNumber != 0 }
+        let episodes = regular.isEmpty ? all : regular
         func taken(_ episode: BaseItem) -> Bool { isQueued(episode.id, in: prefs) || isOnPhone(episode.id, in: prefs) }
-        func inProgress(_ episode: BaseItem) -> Bool {
-            episode.userData?.played != true && (episode.userData?.playbackPositionTicks ?? 0) > 0
-        }
-        let afterLastWatched = (episodes.lastIndex { $0.userData?.played == true }).map { $0 + 1 } ?? 0
+        func watched(_ episode: BaseItem) -> Bool { episode.userData?.played == true }
+        func inProgress(_ episode: BaseItem) -> Bool { !watched(episode) && (episode.userData?.playbackPositionTicks ?? 0) > 0 }
+        let afterLastWatched = (episodes.lastIndex(where: watched)).map { $0 + 1 } ?? 0
         let started = episodes.filter(inProgress)
-        let next = episodes[afterLastWatched...].filter { $0.userData?.played != true && !inProgress($0) }
-        return Array((started + next).filter { !taken($0) }.prefix(count))
+        let after = episodes[afterLastWatched...].filter { !watched($0) && !inProgress($0) }
+        let before = episodes[..<afterLastWatched].filter { !watched($0) && !inProgress($0) }
+        let unwatched = started + after + before
+        let candidates = unwatched.isEmpty ? episodes : unwatched
+        return Array(candidates.filter { !taken($0) }.prefix(count))
     }
 
     /// Queued item ids, oldest first.

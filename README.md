@@ -114,9 +114,11 @@ can't be reached (no connection, or a server only reachable at home), the iPhone
 last loaded: Home leads with the downloads you're in the middle of and the next downloaded
 episodes, other titles are dimmed as Not downloaded, and Search finds titles by name; it goes back
 to normal by itself once the server answers. Signing out deletes the downloads and the saved pages. On the Mac, Download to
-iPhone in a title's quick look queues it on your server; the phone downloads it the next time it
+phone in a title's quick look queues it on your server; the phone downloads it the next time it
 syncs (when you open it, or in the background when iOS allows). Titles already on the phone show
-On iPhone instead.
+On phone instead. On a series' page (or its quick look), Download to phone queues the next
+three episodes you haven't watched (one in progress first; specials left out), or the first three
+again once you've watched them all.
 
 **In the car**: if your car has an Android media box running Tinyfin Car on the same Wi-Fi as your
 iPhone (the car's CarPlay Wi-Fi, your iPhone's hotspot, or home), pair it once with the code on the car screen (Downloads shows the box when it finds it). From then

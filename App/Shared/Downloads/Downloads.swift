@@ -322,7 +322,7 @@ final class Downloads {
     }
 
     /// At the end of a sync, one write: what was taken off the queue, and what the phone now holds
-    /// (the Mac shows those as On iPhone). Nothing is written when neither changed.
+    /// (the Mac shows those as On phone). Nothing is written when neither changed.
     /// ponytail: a delete on the phone reaches the Mac at the next sync, not at once.
     private func tellTheMac(_ sent: (prefs: [String: String], taken: [String])?, server: DownloadServer) async {
         guard let sent else { return }

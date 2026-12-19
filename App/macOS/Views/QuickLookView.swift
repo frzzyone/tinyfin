@@ -2,8 +2,8 @@ import JellyfinKit
 import SwiftUI
 
 /// The overlay a title opens into: poster, facts, overview, progress, Resume or Play, Start over,
-/// Mark watched, Download to iPhone (On iPhone once the phone holds it; for a series, Download next 3
-/// to iPhone). ← → move along the row; Esc closes.
+/// Mark watched, Download to phone (On phone once the phone holds it; for a series, its next
+/// episodes). ← → move along the row; Esc closes.
 struct QuickLookView: View {
     @Environment(AppModel.self) private var model
     let item: BaseItem
@@ -16,8 +16,6 @@ struct QuickLookView: View {
     @State private var markError: String?
     /// The queue the iPhone takes from (`SendToPhone`), read with the item.
     @State private var sendPrefs: [String: String] = [:]
-    /// A series' episodes, for Download next 3 to iPhone; nil until loaded.
-    @State private var seriesEpisodes: [BaseItem]?
     /// Which episodes the last press queued.
     @State private var queuedNote: String?
 
@@ -88,23 +86,15 @@ struct QuickLookView: View {
                             .disabled(marking)
                     }
                     if SendToPhone.offers(shown, prefs: sendPrefs) && SendToPhone.isOnPhone(shown.id, in: sendPrefs) {
-                        ActionButton(title: "On iPhone", icon: "iphone") {}
+                        ActionButton(title: "On phone", icon: "iphone") {}
                             .disabled(true)
                     } else if SendToPhone.offers(shown, prefs: sendPrefs) {
                         let queued = SendToPhone.isQueued(shown.id, in: sendPrefs)
-                        ActionButton(title: queued ? "Queued for iPhone" : "Download to iPhone",
+                        ActionButton(title: queued ? "Queued for phone" : "Download to phone",
                                      icon: queued ? "checkmark" : "iphone") { Task { await send(!queued) } }
                             .disabled(marking)
-                    } else if SendToPhone.offersSeries(shown, prefs: sendPrefs), let episodes = seriesEpisodes {
-                        if SendToPhone.seriesPicks(episodes, prefs: sendPrefs).isEmpty {
-                            ActionButton(title: "Up to date on iPhone", icon: "checkmark") {}
-                                .disabled(true)
-                        } else {
-                            ActionButton(title: "Download next \(SendToPhone.seriesBatch) to iPhone", icon: "iphone") {
-                                Task { await sendSeries(episodes) }
-                            }
-                            .disabled(marking)
-                        }
+                    } else if shown.type == .series {
+                        SendSeriesButton(series: shown, note: $queuedNote, error: $markError)
                     }
                     Spacer()
                 }
@@ -121,16 +111,12 @@ struct QuickLookView: View {
             details = nil
             markError = nil
             queuedNote = nil
-            seriesEpisodes = nil
             guard let client = model.client else { return }
             async let prefs = try? client.customPreferences(id: SendToPhone.recordId)
             details = try? await client.item(id: item.id)
             sendPrefs = await prefs ?? [:]
-            if SendToPhone.offersSeries(shown, prefs: sendPrefs) {
-                seriesEpisodes = (try? await client.allEpisodes(seriesId: item.id)) ?? []
-            }
             #if DEBUG
-            // Check hook: TJ_SEND_TO_IPHONE=1 presses Download to iPhone (clicks don't reach a background app).
+            // Check hook: TJ_SEND_TO_IPHONE=1 presses Download to phone (clicks don't reach a background app).
             if ProcessInfo.processInfo.environment["TJ_SEND_TO_IPHONE"] != nil, SendToPhone.offers(shown, prefs: sendPrefs) {
                 await send(true)
             }
@@ -163,28 +149,6 @@ struct QuickLookView: View {
             try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
             sendPrefs = updated
             markError = nil
-        } catch {
-            markError = describe(error)
-        }
-    }
-
-    /// Queues the series' next episodes for the iPhone, reading the queue just before writing.
-    private func sendSeries(_ episodes: [BaseItem]) async {
-        guard let client = model.client else { return }
-        marking = true
-        defer { marking = false }
-        do {
-            let current = try await client.customPreferences(id: SendToPhone.recordId)
-            let picks = SendToPhone.seriesPicks(episodes, prefs: current)
-            guard !picks.isEmpty else { sendPrefs = current; return }
-            let updated = SendToPhone.setting(picks.map(\.id), queued: true, in: current)
-            try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
-            sendPrefs = updated
-            markError = nil
-            queuedNote = "Queued for iPhone: " + picks.map { episode in
-                [episode.parentIndexNumber.map { "S\($0)" }, episode.indexNumber.map { "E\($0)" }]
-                    .compactMap { $0 }.joined(separator: " ")
-            }.joined(separator: ", ")
         } catch {
             markError = describe(error)
         }

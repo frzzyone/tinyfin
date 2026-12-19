@@ -536,7 +536,7 @@ final class DownloadsTests: XCTestCase {
                        "taken; what the phone holds; the phone marked; nothing of Jellyfin's")
     }
 
-    /// The Mac shows On iPhone from what the last sync wrote, so a delete reaches it at the next one.
+    /// The Mac shows On phone from what the last sync wrote, so a delete reaches it at the next one.
     func testWhatThePhoneHoldsIsWrittenOnlyWhenItChanges() async {
         let had = film("had", bitrate: 5_000_000)
         server.items = ["had": had]
@@ -952,9 +952,38 @@ final class SendToPhoneTests: XCTestCase {
         var held = phone
         held["have.e4"] = "1"
         XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3), prefs: held).map(\.id), ["e5", "e6", "e7"])
-        // Nothing left.
-        XCTAssertTrue(SendToPhone.seriesPicks(episodes(watched: 10), prefs: phone).isEmpty)
+        // All watched: the first ones again, to rewatch.
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 10), prefs: phone).map(\.id), ["e1", "e2", "e3"])
         XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 8), prefs: phone).map(\.id), ["e9", "e10"])
+        // The rest already queued mid-series: nothing, not a rewatch of watched ones.
+        let restQueued = SendToPhone.setting(["e9", "e10"], queued: true, in: phone)
+        XCTAssertTrue(SendToPhone.seriesPicks(episodes(watched: 8), prefs: restQueued).isEmpty)
+        // Watched out of order (the finale marked, E4–E9 not): the unwatched ones, not E1 again.
+        var outOfOrder = episodes(watched: 3)
+        outOfOrder[9].userData = UserItemData(played: true)
+        XCTAssertEqual(SendToPhone.seriesPicks(outOfOrder, prefs: phone).map(\.id), ["e4", "e5", "e6"])
+        // Across seasons, in the server's order.
+        var twoSeasons = episodes(watched: 0, count: 2)
+        var s2e1 = BaseItem(id: "s2e1", name: "S2E1", type: .episode)
+        s2e1.parentIndexNumber = 2
+        s2e1.indexNumber = 1
+        twoSeasons[0].userData = UserItemData(played: true)
+        twoSeasons.append(s2e1)
+        XCTAssertEqual(SendToPhone.seriesPicks(twoSeasons, prefs: phone).map(\.id), ["e2", "s2e1"])
+        // Everything already queued: nothing.
+        let everything = SendToPhone.setting((1...10).map { "e\($0)" }, queued: true, in: phone)
+        XCTAssertTrue(SendToPhone.seriesPicks(episodes(watched: 10), prefs: everything).isEmpty)
+        // Specials (season 0, listed first by Jellyfin) are left out, watched or not.
+        func special(_ n: Int, played: Bool = false) -> BaseItem {
+            var episode = BaseItem(id: "s\(n)", name: "S\(n)", type: .episode)
+            episode.parentIndexNumber = 0
+            episode.indexNumber = n
+            if played { episode.userData = UserItemData(played: true) }
+            return episode
+        }
+        XCTAssertEqual(SendToPhone.seriesPicks([special(1), special(2)] + episodes(watched: 0), prefs: phone).map(\.id), ["e1", "e2", "e3"])
+        XCTAssertEqual(SendToPhone.seriesPicks(episodes(watched: 3) + [special(1, played: true)], prefs: phone).map(\.id), ["e4", "e5", "e6"])
+        XCTAssertEqual(SendToPhone.seriesPicks([special(1), special(2)], prefs: phone).map(\.id), ["s1", "s2"], "only specials: those")
         // Offered for a series once there is a phone.
         XCTAssertTrue(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: phone))
         XCTAssertFalse(SendToPhone.offersSeries(BaseItem(id: "s", name: "S", type: .series), prefs: [:]))
@@ -980,14 +1009,14 @@ final class SendToPhoneTests: XCTestCase {
         XCTAssertFalse(SendToPhone.offers(series, prefs: phone))
         XCTAssertFalse(SendToPhone.offers(film, prefs: read), "no iPhone has synced")
         film.id = "a"
-        XCTAssertTrue(SendToPhone.isQueued(film.id, in: read), "reads Queued for iPhone")
+        XCTAssertTrue(SendToPhone.isQueued(film.id, in: read), "reads Queued for phone")
     }
 
     func testThePhoneRemovesWhatItTookAndMarksItselfOnce() {
         let taken = SendToPhone.taking(["a"], holding: ["a", "x"], from: read, now: Date(timeIntervalSince1970: 0))
         XCTAssertEqual(taken, ["item.b": "2026-11-30T11:00:00Z", "have.a": "1", "have.x": "1", "phone": "1970-01-01T00:00:00Z"])
         XCTAssertEqual(SendToPhone.held(taken), ["a", "x"])
-        XCTAssertTrue(SendToPhone.isOnPhone("x", in: taken), "the Mac reads On iPhone")
+        XCTAssertTrue(SendToPhone.isOnPhone("x", in: taken), "the Mac reads On phone")
         let again = SendToPhone.taking(["b"], holding: ["a", "b"], from: taken)
         XCTAssertEqual(again["phone"], "1970-01-01T00:00:00Z", "kept, not moved")
         XCTAssertEqual(SendToPhone.held(again), ["a", "b"], "x was deleted on the phone")

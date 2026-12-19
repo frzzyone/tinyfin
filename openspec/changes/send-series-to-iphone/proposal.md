@@ -2,20 +2,20 @@
 
 ## Why
 
-On the Mac, Download to iPhone is offered for films and episodes but not for a series, so getting
+On the Mac, Download to phone is offered for films and episodes but not for a series, so getting
 the next few episodes of a show onto the phone (and from there into the car) means opening each
 episode. The user wants the series' quick look to queue them in one press.
 
 ## What Changes
 
-- A series' quick look on the Mac offers **Download next 3 to iPhone** (once an iPhone of the same
+- A series on the Mac, on its page and in its quick look, offers **Download to phone** (once an iPhone of the same
   user has synced). Pressing it queues the series' next three episodes not yet watched, not on the
   iPhone and not already queued: an episode in progress first, then the unwatched ones after the
-  last watched episode, in order. Pressing it again queues the three after those.
-- It says which episodes it queued. When nothing is left to queue it reads **Up to date on iPhone**,
-  disabled.
+  last watched episode, in order (specials left out). Pressing it again queues the three after those.
+- It says which episodes it queued. When every episode is watched it queues the first ones again,
+  to rewatch.
 - The iPhone takes them as it takes any title the Mac queued; nothing changes on the phone.
-- **BREAKING (behaviour):** the requirement that a series' quick look has no Download to iPhone is
+- **BREAKING (behaviour):** the requirement that a series' quick look has no Download to phone is
   replaced.
 
 ## Capabilities
@@ -27,11 +27,13 @@ None.
 ### Modified Capabilities
 
 - `iphone-downloads`: "Download to iPhone from the Mac" covers a series too (its next three
-  unwatched episodes).
+  unwatched episodes), and the Mac's labels say "phone". "The iPhone takes what the Mac sent" is
+  corrected: after the phone takes a title the Mac shows On phone.
 
 ## Impact
 
 - JellyfinKit: a call for all of a series' episodes in order with the user's watched state.
 - App/Shared/Downloads/SendToPhone.swift: the pure choice of a series' next three, and queueing
   several titles in one write; tested.
-- App/macOS/Views/QuickLookView.swift: the series button and its confirmation.
+- App/macOS/Views/SendSeriesButton.swift: the series button and its confirmation, used by
+  QuickLookView.swift and SeriesPage.swift.
