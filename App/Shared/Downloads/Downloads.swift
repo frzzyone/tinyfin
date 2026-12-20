@@ -78,6 +78,7 @@ final class Downloads {
         SubtitleLanguages.codes(preferredLanguages: preferredLanguages(), jellyfinPreference: store.subtitleLanguage)
     }
     @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var beginning: Set<String> = []
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
@@ -139,6 +140,11 @@ final class Downloads {
     }
 
     private func begin(_ queued: DownloadRecord, server: DownloadServer, transfer: DownloadTransfer, resumeData: Data? = nil) async {
+        // A record stays queued while its PlaybackInfo is out: a second startNext then must not
+        // begin it again (two transfers, two finishes).
+        guard !beginning.contains(queued.id) else { return }
+        beginning.insert(queued.id)
+        defer { beginning.remove(queued.id) }
         var record = queued
         do {
             let stream = try await server.resolveDownload(record.item)
@@ -167,21 +173,25 @@ final class Downloads {
                            destination: store.file(record.id, record.mediaFile))
             await fetchExtras(record, subtitles: subtitles, server: server)
         } catch where Self.isOffline(error) {
-            // The connection dropped before the transfer began (common on cellular): stay queued,
-            // and the next sync or launch begins it again. Only a real answer from the server fails it.
+            // The connection dropped before the transfer began (common on cellular), or iOS ended
+            // the background time: stay queued, and the next sync or launch begins it again. Only a
+            // real answer from the server fails it.
+            guard self.record(record.id) != nil else { return }   // deleted meanwhile
             PlayerLog.network("Download: \(record.id) waits, the server was out of reach: \(error)")
             record.status = .queued
             save(record)
         } catch {
+            guard self.record(record.id) != nil else { return }
             record.status = .failed(Self.describe(error))
             save(record)
         }
     }
 
-    /// No usable answer from the server (connection lost, offline, timed out, or a proxy's 408,
-    /// 429, 502–504): worth trying again later, unlike a real refusal.
+    /// No usable answer from the server (connection lost, offline, timed out, a proxy's 408, 429,
+    /// 502–504, or the request cancelled when iOS ended the background time): worth trying
+    /// again later, unlike a real refusal.
     static func isOffline(_ error: Error) -> Bool {
-        if error is URLError { return true }
+        if error is URLError || error is CancellationError { return true }
         switch error as? JellyfinError {
         case .network?: return true
         case .server(let status, _)?: return [408, 429, 502, 503, 504].contains(status)
@@ -466,6 +476,17 @@ final class Downloads {
         record.attempts = 0
         record.status = .queued
         save(record)
+        await startNext()
+    }
+
+    /// Every failed download queued again from the start (the Downloads page's refresh).
+    func tryAgainFailed() async {
+        for var record in records {
+            guard case .failed = record.status else { continue }
+            record.attempts = 0
+            record.status = .queued
+            save(record)
+        }
         await startNext()
     }
 

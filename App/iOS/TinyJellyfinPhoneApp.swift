@@ -13,6 +13,9 @@ struct TinyJellyfinPhoneApp: App {
         // Here, not in a view: iOS can launch the app in the background just to hand over downloads.
         DownloadManager.shared.activate(model.downloads)
         CarUploadManager.shared.activate(model.car)
+        // Signed in before any view exists: a Shortcut, a finished download or a background
+        // refresh can launch the app with no screen, and every sync needs the server's client.
+        model.session.restore(quietly: true)
         #if DEBUG
         // TJ_CAR_BOX=<url>: look for the car box there (a stub or the Mac box server) instead of the hotspot.
         if let box = ProcessInfo.processInfo.environment["TJ_CAR_BOX"].flatMap(URL.init(string:)) {
@@ -29,7 +32,7 @@ struct TinyJellyfinPhoneApp: App {
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .task {
-                    model.session.restore()
+                    if model.session.client == nil { model.session.restore() }
                     #if DEBUG
                     // Simulator hook: TJ_SERVER=<address> TJ_USER=<name> signs in with an empty
                     // password (the demo server's account), for screenshots.

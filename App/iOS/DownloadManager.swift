@@ -106,7 +106,13 @@ final class DownloadManager: NSObject, DownloadTransfer, URLSessionDownloadDeleg
         } else if let status {
             Task { @MainActor in await self.downloads?.failed(id, error: JellyfinError.server(status: status, message: nil), resumeData: nil) }
         } else {
-            Task { @MainActor in await self.downloads?.finished(id) }
+            // Holds the app up until the file is checked and handed to the car sync: iOS is told
+            // the session's events are done right after this, and could suspend it in between.
+            Task { @MainActor in
+                let release = BackgroundTime.begin("Download finishing")
+                await self.downloads?.finished(id)
+                release()
+            }
         }
     }
 
@@ -123,13 +129,27 @@ final class DownloadManager: NSObject, DownloadTransfer, URLSessionDownloadDeleg
     func registerRefresh() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshIdentifier, using: nil) { task in
             self.scheduleRefresh()
+            let done = Completion(task)
             let work = Task { @MainActor in
                 await self.downloads?.sync()
                 // Near the car (its Wi-Fi or the hotspot), what's new goes there too.
-                if let car = CarSyncModel.current, car.isPaired { await car.sync(interactive: false) }
-                task.setTaskCompleted(success: true)
+                if !Task.isCancelled, let car = CarSyncModel.current, car.isPaired { await car.sync(interactive: false) }
+                done.complete(true)
             }
-            task.expirationHandler = { work.cancel() }
+            // Out of time: stop and say so at once (an app working past it can be killed).
+            task.expirationHandler = { work.cancel(); done.complete(false) }
+        }
+    }
+
+    /// Completes a background task once, from whichever comes first: the work or its expiry.
+    private final class Completion: @unchecked Sendable {
+        private let task: BGTask
+        private let lock = NSLock()
+        private var completed = false
+        init(_ task: BGTask) { self.task = task }
+        func complete(_ success: Bool) {
+            let first = lock.withLock { defer { completed = true }; return !completed }
+            if first { task.setTaskCompleted(success: success) }
         }
     }
 

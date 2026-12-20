@@ -40,6 +40,7 @@ final class CarSyncModel {
 
     /// The app's one model, for the Sync to Car intent (which runs without the app's views).
     static weak var current: CarSyncModel?
+    @ObservationIgnored private var again = false
     /// Keeps the app running until a sync is done (the iPhone sets it: `BackgroundTime`); returns
     /// what ends that.
     static var keepAlive: (@MainActor (String) -> () -> Void)?
@@ -105,13 +106,23 @@ final class CarSyncModel {
     /// Runs one sync (or waits for the one running). `interactive`: the app is in the foreground,
     /// so pairing and the guards can be offered. `findFor`: how long to keep looking for the box.
     func sync(interactive: Bool, findFor seconds: TimeInterval = 0, confirmRemoval: Bool = false, replace: Bool = false) async {
-        if let running { await running.value; return }
+        // One at a time. One asked for meanwhile (a second download finished) runs once more after,
+        // so what it would have sent isn't left for the next wake.
+        if let running { again = true; await running.value; return }
         let release = Self.keepAlive?("Car sync")
         defer { release?() }
-        let task = Task { await run(interactive: interactive, findFor: seconds, confirmRemoval: confirmRemoval, replace: replace) }
-        running = task
-        await task.value
-        running = nil
+        var first = true
+        repeat {
+            again = false
+            let task = Task { [first] in
+                await run(interactive: interactive, findFor: first ? seconds : 0, confirmRemoval: first && confirmRemoval,
+                          replace: first && replace)
+            }
+            running = task
+            await task.value
+            running = nil
+            first = false
+        } while again
     }
 
     private func run(interactive: Bool, findFor seconds: TimeInterval, confirmRemoval: Bool, replace: Bool) async {
@@ -125,7 +136,7 @@ final class CarSyncModel {
         defaults.set(url.absoluteString, forKey: Key.host)
         freeBytes = info.freeBytes
         guard info.boxId == pairedBoxId, let token = try? tokens.token(account: Key.token(info.boxId)) else {
-            if interactive { state = .needsPairing(pairing: false, problem: nil) } else if !isPaired { state = .none }
+            if interactive { state = .needsPairing(pairing: false, problem: nil) } else { state = isPaired ? .waitingForCar : .none }
             return
         }
         state = .syncing

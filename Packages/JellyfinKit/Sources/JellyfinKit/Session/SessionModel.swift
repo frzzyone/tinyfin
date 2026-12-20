@@ -74,11 +74,13 @@ public final class SessionModel {
 
     /// Restores a stored session without contacting the server; a revoked token is
     /// detected on the first request (401 → `handleUnauthorized`).
-    public func restore() {
+    /// `quietly`: a launch in the background (a Shortcut, a finished download) restores what it
+    /// can and leaves the state alone if the token can't be read yet (before the first unlock).
+    public func restore(quietly: Bool = false) {
         guard let url = preferences.serverURL else { return }
         guard let userId = preferences.userId,
               let token = try? tokens.token(account: Self.account(server: url, userId: userId)) else {
-            state = .serverEntry(prefill: url.absoluteString, error: nil)
+            if !quietly { state = .serverEntry(prefill: url.absoluteString, error: nil) }
             return
         }
         client = makeClient(url, token: token, userId: userId)

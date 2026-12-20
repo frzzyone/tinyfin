@@ -357,7 +357,10 @@ final class DownloadsTests: XCTestCase {
 
         /// What asking how to download fails with, once (e.g. a dropped connection).
         var resolveError: Error?
+        /// Runs while the request is out (e.g. the user deleting the download meanwhile).
+        var onResolve: (() -> Void)?
         func resolveDownload(_ item: BaseItem) async throws -> ResolvedStream {
+            onResolve?()
             if let error = resolveError { resolveError = nil; throw error }
             guard let stream = streams[item.id] else { throw JellyfinError.noPlayableStream(nil) }
             return stream
@@ -666,11 +669,29 @@ final class DownloadsTests: XCTestCase {
         await downloads.startNext()
         XCTAssertEqual(downloads.record("small")?.status, .downloading)
         XCTAssertEqual(transfer.begun.map(\.id), ["small"])
+        // iOS ending the background time cancels the request: still queued.
+        let late = film("late")
+        server.streams["late"] = stream(late, copy: false)
+        server.resolveError = CancellationError()
+        await downloads.download(late)
+        XCTAssertEqual(downloads.record("late")?.status, .queued)
+        downloads.delete("late")
+        // Deleted while the request was out: stays deleted.
+        let flaky = film("flaky")
+        server.resolveError = JellyfinError.network("lost")
+        server.onResolve = { [unowned downloads] in downloads.delete("flaky") }
+        await downloads.download(flaky)
+        server.onResolve = nil
+        XCTAssertNil(downloads.record("flaky"), "not brought back as queued")
         // A real refusal still fails it.
         let other = film("gone")
         server.resolveError = JellyfinError.server(status: 404, message: nil)
         await downloads.download(other)
         XCTAssertEqual(downloads.record("gone")?.status, .failed("The server said 404"))
+        // The Downloads page's refresh tries every failed one again.
+        server.streams["gone"] = stream(other, copy: false)
+        await downloads.tryAgainFailed()
+        XCTAssertEqual(downloads.record("gone")?.status, .downloading)
     }
 
     func testNotEnoughSpace() async {

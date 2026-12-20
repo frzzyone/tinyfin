@@ -92,7 +92,8 @@ struct DownloadControl: View {
     }
 
     static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        if bytes == 0 { return "0 GB" }   // not "Zero KB"
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
@@ -116,6 +117,7 @@ struct ProgressRing: View {
 struct PhoneDownloadsView: View {
     @Environment(AppModel.self) private var model
     let onPlay: (BaseItem, Bool) -> Void
+    @State private var refreshing = false
 
     private var records: [DownloadRecord] { model.downloads.records }
     private var films: [DownloadRecord] { records.filter { $0.item.seriesId == nil } }
@@ -134,18 +136,24 @@ struct PhoneDownloadsView: View {
     var body: some View {
         Group {
             if records.isEmpty {
+                VStack(spacing: 0) {
+                header.padding(.horizontal, 20).padding(.top, 8)
                 VStack(spacing: 12) {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 44)).foregroundStyle(BrowserStyle.line)
                     Text("Nothing downloaded yet").scaledFont(size: 20, weight: .semibold)
                     Text("Tap Download on a film or an episode to watch it without a connection.")
                         .scaledFont(size: 15).foregroundStyle(BrowserStyle.dim)
-                    Text(Self.forYouNote).scaledFont(size: 13).foregroundStyle(BrowserStyle.muted)
                 }
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 44)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 List {
+                    Section {
+                    } header: {
+                        header.listRowInsets(EdgeInsets())
+                    }
                     if !films.isEmpty {
                         Section("Films") {
                             ForEach(films) { record in
@@ -167,11 +175,6 @@ struct PhoneDownloadsView: View {
                             }
                         }
                     }
-                    Section {
-                    } footer: {
-                        Text([Self.forYouNote, used.map { "\(DownloadControl.size($0)) on this iPhone." }].compactMap { $0 }.joined(separator: " "))
-                            .scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted)
-                    }
                     if model.car.state != .none {
                         Section("Car") { CarSection() }
                     }
@@ -183,7 +186,40 @@ struct PhoneDownloadsView: View {
             }
         }
         .background(BrowserStyle.ground)
-        .navigationTitle("Downloads")
+        .navigationTitle("Downloads")   // the back button's label on a series
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// "Downloads" with the refresh on the same line, and what the downloads take under it.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Downloads").scaledFont(size: 34, weight: .bold).foregroundStyle(BrowserStyle.text)
+                Spacer()
+                // Refresh: failed downloads try again, the server's picks are checked, and the
+                // car is brought in step.
+                Button {
+                    Task {
+                        refreshing = true
+                        await model.downloads.tryAgainFailed()
+                        await model.downloads.sync()
+                        if model.car.isPaired { await model.car.sync(interactive: true) }
+                        refreshing = false
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(BrowserStyle.accent).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(refreshing)
+                .opacity(refreshing ? 0.4 : 1)
+                .accessibilityLabel("Refresh")
+            }
+            // What the downloads take, against what Downloads for you may fill.
+            Text("\(DownloadControl.size(used ?? 0)) / \(DownloadControl.size(DownloadPlanner.budget))")
+                .scaledFont(size: 13).foregroundStyle(BrowserStyle.muted)
+        }
+        .textCase(nil)
     }
 
     /// Space the finished downloads take; nil until one is.
@@ -195,8 +231,6 @@ struct PhoneDownloadsView: View {
     private func delete(_ list: [DownloadRecord], _ offsets: IndexSet) {
         for offset in offsets { model.downloads.delete(list[offset].id) }
     }
-
-    static let forYouNote = "Tinyfin keeps your next episodes and films ready on Wi-Fi, up to 30 GB."
 
     static func episodeOrder(_ a: DownloadRecord, _ b: DownloadRecord) -> Bool {
         (a.item.parentIndexNumber ?? 0, a.item.indexNumber ?? 0) < (b.item.parentIndexNumber ?? 0, b.item.indexNumber ?? 0)
@@ -236,7 +270,7 @@ struct PhoneDownloadedSeriesView: View {
 }
 
 /// A download in a list: poster, title, what it is or how far along, and "Downloaded for you".
-/// A finished one plays on a tap; a failed one says why and tries again on a tap.
+/// A finished one plays on a tap; a failed one shows why, and a tap tries it again.
 struct DownloadRow: View {
     @Environment(AppModel.self) private var model
     let record: DownloadRecord
@@ -255,9 +289,6 @@ struct DownloadRow: View {
                     Text(DownloadRow.detail(record, model.downloads)).scaledFont(size: 13).foregroundStyle(BrowserStyle.muted)
                     if record.isDone, let pct = record.item.userData?.playedPercentage, pct > 0 {
                         ProgressLine(fraction: pct / 100).clipShape(Capsule()).padding(.top, 3)
-                    }
-                    if case .failed = record.status {
-                        Text("Try again").scaledFont(size: 13, weight: .semibold).foregroundStyle(BrowserStyle.accent)
                     }
                     if record.kind == .forYou {
                         Text("Downloaded for you").scaledFont(size: 12.5).foregroundStyle(BrowserStyle.accent)
