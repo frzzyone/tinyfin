@@ -467,6 +467,18 @@ final class DownloadsTests: XCTestCase {
         XCTAssertNotNil(downloads.playbackService(for: item))
     }
 
+    func testAFinishedDownloadIsAnnounced() async throws {
+        let item = film("small", bitrate: 5_000_000)
+        server.streams["small"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        var announced = 0
+        downloads.onFinished = { announced += 1 }
+        await downloads.download(item)
+        XCTAssertEqual(announced, 0)
+        try await finish(downloads, "small")
+        XCTAssertEqual(announced, 1, "the iPhone sends it to the car from here, in the background too")
+    }
+
     func testAPosterThatDidNotComeIsFetchedOnTheNextSync() async throws {
         let item = film("small", bitrate: 5_000_000)
         server.items["small"] = item

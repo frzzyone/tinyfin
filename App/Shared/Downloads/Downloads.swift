@@ -68,6 +68,9 @@ final class Downloads {
     /// Reads a finished file's start and length (`MediaFileInfo.read` in the app).
     @ObservationIgnored var probe: (URL) throws -> (start: Double, duration: Double?)
     /// The device's languages, most preferred first (`Locale.preferredLanguages` in the app).
+    /// Called when a download is done, wherever the app is (iOS also finishes downloads with the
+    /// app in the background): the iPhone sends it on to the car.
+    @ObservationIgnored var onFinished: (() -> Void)?
     @ObservationIgnored var preferredLanguages: () -> [String] = { Locale.preferredLanguages }
 
     /// The subtitle languages worth keeping: the device's and the one in the user's Jellyfin profile.
@@ -420,6 +423,7 @@ final class Downloads {
             record.finished = Date()
             save(record)
             PlayerLog.network(String(format: "Download: %@ done, %lld MB, starts at %.2f s", id, size / 1_000_000, info.start))
+            onFinished?()
         } catch {
             await retry(record, reason: "The file can't be played")
             return

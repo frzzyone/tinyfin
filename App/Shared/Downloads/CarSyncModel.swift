@@ -40,6 +40,9 @@ final class CarSyncModel {
 
     /// The app's one model, for the Sync to Car intent (which runs without the app's views).
     static weak var current: CarSyncModel?
+    /// Keeps the app running until a sync is done (the iPhone sets it: `BackgroundTime`); returns
+    /// what ends that.
+    static var keepAlive: (@MainActor (String) -> () -> Void)?
 
     private(set) var state: State
     /// The car's files, from the last sync and the uploads finished since. Kept across launches, so
@@ -103,6 +106,8 @@ final class CarSyncModel {
     /// so pairing and the guards can be offered. `findFor`: how long to keep looking for the box.
     func sync(interactive: Bool, findFor seconds: TimeInterval = 0, confirmRemoval: Bool = false, replace: Bool = false) async {
         if let running { await running.value; return }
+        let release = Self.keepAlive?("Car sync")
+        defer { release?() }
         let task = Task { await run(interactive: interactive, findFor: seconds, confirmRemoval: confirmRemoval, replace: replace) }
         running = task
         await task.value

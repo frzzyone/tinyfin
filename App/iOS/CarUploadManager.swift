@@ -175,14 +175,18 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
 
     /// The app came to the foreground or left it: what's still to send moves to the other sessions,
     /// resuming where the box got to.
-    func setForeground(_ isForeground: Bool) {
+    @MainActor func setForeground(_ isForeground: Bool) {
         let changed: Bool = lock.withLock {
             defer { foreground = isForeground }
             return foreground != isForeground
         }
         guard changed else { return }
         let from = isForeground ? [large, small] : [liveLarge, liveSmall]
+        // Leaving the foreground (or locking) suspends the app in seconds: without asking for time,
+        // the uploads were cancelled here and never started again in the background sessions.
+        let release = BackgroundTime.begin("Car uploads to the background")
         Task {
+            defer { release() }
             var moved: Set<String> = []
             for session in from {
                 for task in await session.allTasks where task.state != .completed {

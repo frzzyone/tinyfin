@@ -72,6 +72,14 @@ final class AppModel {
         car.bonjour = { await CarDiscovery.browse() }
         car.wifiSubnet = { CarDiscovery.wifiSubnet() }
         CarSyncModel.current = car
+        CarSyncModel.keepAlive = { BackgroundTime.begin($0) }
+        // A download finished (also while the app is in the background, woken by iOS for it):
+        // send it to the car if the car is around. Not interactive: never asks to pair from there.
+        downloads.onFinished = { [weak self] in
+            guard let car = self?.car, car.isPaired else { return }
+            let interactive = UIApplication.shared.applicationState == .active
+            Task { await car.sync(interactive: interactive) }
+        }
         reachability.probe = { [weak self] in
             // Signed out, there is no server to be offline from.
             guard let client = self?.client else { return true }

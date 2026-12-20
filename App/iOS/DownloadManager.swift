@@ -125,6 +125,8 @@ final class DownloadManager: NSObject, DownloadTransfer, URLSessionDownloadDeleg
             self.scheduleRefresh()
             let work = Task { @MainActor in
                 await self.downloads?.sync()
+                // Near the car (its Wi-Fi or the hotspot), what's new goes there too.
+                if let car = CarSyncModel.current, car.isPaired { await car.sync(interactive: false) }
                 task.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }

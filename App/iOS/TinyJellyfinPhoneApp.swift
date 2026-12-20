@@ -56,11 +56,8 @@ struct TinyJellyfinPhoneApp: App {
                     }
                     #endif
                 }
-                // A download that finishes while the app is open goes to the car without waiting
-                // for the next time it comes to the foreground.
-                .onChange(of: model.downloads.records.filter(\.isDone).count) { before, after in
-                    if after > before, model.car.isPaired { Task { await model.car.sync(interactive: true) } }
-                }
+                // A download that finishes goes to the car from `Downloads.onFinished` (AppModel),
+                // in the foreground or not.
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:

@@ -188,6 +188,18 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertTrue(transfer.enqueued.isEmpty)
     }
 
+    func testASyncKeepsTheAppRunningUntilItIsDone() async throws {
+        let (model, _) = try makeModel(["finch"])
+        var held: [String] = []
+        var released = 0
+        CarSyncModel.keepAlive = { name in held.append(name); return { released += 1 } }
+        defer { CarSyncModel.keepAlive = nil }
+        await pair(model)
+        await model.sync(interactive: false)
+        XCTAssertFalse(held.isEmpty, "a sync asks iOS for time, so locking the phone doesn't cut it off")
+        XCTAssertEqual(released, held.count, "and gives it back when done")
+    }
+
     func testInCarSurvivesARelaunchWithTheCarOff() async throws {
         let (model, downloads) = try makeModel(["finch"])
         await pair(model)

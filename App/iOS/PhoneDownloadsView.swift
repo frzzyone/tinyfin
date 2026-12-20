@@ -236,7 +236,7 @@ struct PhoneDownloadedSeriesView: View {
 }
 
 /// A download in a list: poster, title, what it is or how far along, and "Downloaded for you".
-/// A finished one plays on a tap.
+/// A finished one plays on a tap; a failed one says why and tries again on a tap.
 struct DownloadRow: View {
     @Environment(AppModel.self) private var model
     let record: DownloadRecord
@@ -246,6 +246,7 @@ struct DownloadRow: View {
     var body: some View {
         Button {
             if record.isDone { onPlay(record.item, true) }
+            if case .failed = record.status { Task { await model.downloads.tryAgain(record.id) } }
         } label: {
             HStack(spacing: 12) {
                 DownloadPoster(record: record)
@@ -254,6 +255,9 @@ struct DownloadRow: View {
                     Text(DownloadRow.detail(record, model.downloads)).scaledFont(size: 13).foregroundStyle(BrowserStyle.muted)
                     if record.isDone, let pct = record.item.userData?.playedPercentage, pct > 0 {
                         ProgressLine(fraction: pct / 100).clipShape(Capsule()).padding(.top, 3)
+                    }
+                    if case .failed = record.status {
+                        Text("Try again").scaledFont(size: 13, weight: .semibold).foregroundStyle(BrowserStyle.accent)
                     }
                     if record.kind == .forYou {
                         Text("Downloaded for you").scaledFont(size: 12.5).foregroundStyle(BrowserStyle.accent)
