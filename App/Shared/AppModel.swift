@@ -61,10 +61,12 @@ final class AppModel {
         #if os(iOS)
         let capabilities = PlaybackCapabilities(EngineCapabilities.current())
         downloads.server = { [weak self] in
-            self?.session.client.map { JellyfinDownloadServer(client: $0, capabilities: capabilities) }
+            self?.restoreIfNeeded()
+            return self?.session.client.map { JellyfinDownloadServer(client: $0, capabilities: capabilities) }
         }
         car.account = { [weak self] in
             // The server's address: known offline too (its /System/Info id needs the server).
+            self?.restoreIfNeeded()
             guard let client = self?.client, let userId = client.userId else { return nil }
             return CarAccount(serverId: client.baseURL.absoluteString, userId: userId)
         }
@@ -89,6 +91,14 @@ final class AppModel {
     }
 
     var client: JellyfinClient? { session.client }
+
+    #if os(iOS)
+    /// Signs in from the stored session if that hasn't happened yet: a process launched in the
+    /// background before the phone's first unlock couldn't read the token then.
+    func restoreIfNeeded() {
+        if session.client == nil { session.restore(quietly: true) }
+    }
+    #endif
 
     /// What the browsing pages load through. On the iPhone, saved on the phone to browse offline
     /// (`CachedLibrary`); on the Mac and Apple TV, the server itself.

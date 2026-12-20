@@ -41,6 +41,7 @@ final class CarSyncModel {
     /// The app's one model, for the Sync to Car intent (which runs without the app's views).
     static weak var current: CarSyncModel?
     @ObservationIgnored private var again = false
+    @ObservationIgnored private var againInteractive = false
     /// Keeps the app running until a sync is done (the iPhone sets it: `BackgroundTime`); returns
     /// what ends that.
     static var keepAlive: (@MainActor (String) -> () -> Void)?
@@ -108,12 +109,21 @@ final class CarSyncModel {
     func sync(interactive: Bool, findFor seconds: TimeInterval = 0, confirmRemoval: Bool = false, replace: Bool = false) async {
         // One at a time. One asked for meanwhile (a second download finished) runs once more after,
         // so what it would have sent isn't left for the next wake.
-        if let running { again = true; await running.value; return }
+        if running != nil {
+            again = true
+            againInteractive = againInteractive || interactive
+            // Returns once the run after is done too.
+            while let running { await running.value }
+            return
+        }
         let release = Self.keepAlive?("Car sync")
         defer { release?() }
         var first = true
         repeat {
+            // The run after takes whether anyone who asked meanwhile is on screen (to offer pairing).
+            let interactive = first ? interactive : againInteractive
             again = false
+            againInteractive = false
             let task = Task { [first] in
                 await run(interactive: interactive, findFor: first ? seconds : 0, confirmRemoval: first && confirmRemoval,
                           replace: first && replace)

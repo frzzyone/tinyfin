@@ -134,7 +134,8 @@ final class Downloads {
     func startNext() async {
         guard let server = server(), let transfer else { return }
         for record in records where record.status == .queued {
-            if record.isCopy && records.contains(where: { $0.status == .downloading && $0.isCopy }) { continue }
+            // One server copy at a time, counting one whose PlaybackInfo is still out.
+            if record.isCopy && records.contains(where: { $0.isCopy && ($0.status == .downloading || beginning.contains($0.id)) }) { continue }
             await begin(record, server: server, transfer: transfer)
         }
     }
@@ -144,7 +145,8 @@ final class Downloads {
         // begin it again (two transfers, two finishes).
         guard !beginning.contains(queued.id) else { return }
         beginning.insert(queued.id)
-        defer { beginning.remove(queued.id) }
+        var done = false
+        defer { if !done { beginning.remove(queued.id) } }
         var record = queued
         do {
             let stream = try await server.resolveDownload(record.item)
@@ -171,6 +173,9 @@ final class Downloads {
             PlayerLog.network("Download: \(record.id) \(record.isCopy ? "server copy" : "original"), ~\(record.expectedBytes / 1_000_000) MB")
             transfer.begin(id: record.id, request: server.request(stream.url), resumeData: resumeData,
                            destination: store.file(record.id, record.mediaFile))
+            // Begun: from here a failure (resumed by `failed`) may begin it again.
+            beginning.remove(record.id)
+            done = true
             await fetchExtras(record, subtitles: subtitles, server: server)
         } catch where Self.isOffline(error) {
             // The connection dropped before the transfer began (common on cellular), or iOS ended

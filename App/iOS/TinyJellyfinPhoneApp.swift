@@ -64,6 +64,9 @@ struct TinyJellyfinPhoneApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
+                        // Opened while locked before the first unlock, the restore found no token
+                        // (quietly: coming back mid sign-in must not reset the sign-in screen).
+                        if model.session.client == nil { model.session.restore(quietly: true) }
                         CarUploadManager.shared.setForeground(true)
                         Task {
                             await model.reachability.check()
