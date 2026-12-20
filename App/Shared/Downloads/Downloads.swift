@@ -163,9 +163,26 @@ final class Downloads {
             transfer.begin(id: record.id, request: server.request(stream.url), resumeData: resumeData,
                            destination: store.file(record.id, record.mediaFile))
             await fetchExtras(record, subtitles: subtitles, server: server)
+        } catch where Self.isOffline(error) {
+            // The connection dropped before the transfer began (common on cellular): stay queued,
+            // and the next sync or launch begins it again. Only a real answer from the server fails it.
+            PlayerLog.network("Download: \(record.id) waits, the server was out of reach: \(error)")
+            record.status = .queued
+            save(record)
         } catch {
             record.status = .failed(Self.describe(error))
             save(record)
+        }
+    }
+
+    /// No usable answer from the server (connection lost, offline, timed out, or a proxy's 408,
+    /// 429, 502–504): worth trying again later, unlike a real refusal.
+    static func isOffline(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        switch error as? JellyfinError {
+        case .network?: return true
+        case .server(let status, _)?: return [408, 429, 502, 503, 504].contains(status)
+        default: return false
         }
     }
 

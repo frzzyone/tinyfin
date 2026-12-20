@@ -355,7 +355,10 @@ final class DownloadsTests: XCTestCase {
 
         init(files: URL) { self.files = files }
 
+        /// What asking how to download fails with, once (e.g. a dropped connection).
+        var resolveError: Error?
         func resolveDownload(_ item: BaseItem) async throws -> ResolvedStream {
+            if let error = resolveError { resolveError = nil; throw error }
             guard let stream = streams[item.id] else { throw JellyfinError.noPlayableStream(nil) }
             return stream
         }
@@ -638,6 +641,24 @@ final class DownloadsTests: XCTestCase {
         await downloads.failed("small", error: URLError(.networkConnectionLost), resumeData: Data("resume".utf8))
         XCTAssertEqual(transfer.begun.last?.resume, Data("resume".utf8))
         XCTAssertEqual(downloads.record("small")?.status, .downloading)
+    }
+
+    func testALostConnectionBeforeTheTransferStaysQueued() async {
+        let item = film("small", bitrate: 5_000_000)
+        server.streams["small"] = stream(item, copy: false)
+        server.resolveError = JellyfinError.network("The network connection was lost.")
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        XCTAssertEqual(downloads.record("small")?.status, .queued, "not failed: the next sync begins it")
+        XCTAssertTrue(transfer.begun.isEmpty)
+        await downloads.startNext()
+        XCTAssertEqual(downloads.record("small")?.status, .downloading)
+        XCTAssertEqual(transfer.begun.map(\.id), ["small"])
+        // A real refusal still fails it.
+        let other = film("gone")
+        server.resolveError = JellyfinError.server(status: 404, message: nil)
+        await downloads.download(other)
+        XCTAssertEqual(downloads.record("gone")?.status, .failed("The server said 404"))
     }
 
     func testNotEnoughSpace() async {
