@@ -187,6 +187,8 @@ struct PhoneDownloadsView: View {
         }
         .background(BrowserStyle.ground)
         .navigationTitle("Downloads")   // the back button's label on a series
+        // Inline: a large title, even hidden, made the list snap to "title shown" near the top.
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
     }
 
