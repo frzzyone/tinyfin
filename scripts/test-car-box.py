@@ -9,6 +9,7 @@ Test controls (no token): POST /local/set with a JSON object of any of
   dropAt (bytes: the next large PUT is cut off there, as a lost connection, its .part kept),
   token (set the paired token directly)
 and GET /local/state → {catalog, files: {path: size}, ackedSeq, putCount}.
+CAR_BOX_LOG=<file> logs each PUT; CAR_BOX_SAVE=<dir> keeps the bytes received, at their offsets.
 """
 import http.server
 import json
@@ -222,6 +223,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             chunk = self.rfile.read(min(n - received, 1 << 20, (drop - start - received) if drop is not None else 1 << 20))
             if not chunk:
                 break
+            if os.environ.get("CAR_BOX_SAVE"):
+                # Keeps the bytes (at their offset in the file), to check a resumed upload sent the right ones.
+                target = os.path.join(os.environ["CAR_BOX_SAVE"], file.replace("/", "_"))
+                with open(target, "r+b" if os.path.exists(target) else "wb") as out:
+                    out.seek(start + received)
+                    out.write(chunk)
             received += len(chunk)
             if state["slowPut"]:
                 time.sleep(state["slowPut"])

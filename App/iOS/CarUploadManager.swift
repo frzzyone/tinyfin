@@ -39,6 +39,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     /// In sending order; the large session takes them in this order.
     private var entries: [Entry]
     private var bodies: [Int: Data] = [:]
+    /// Resumed uploads in the ordinary sessions: which file, from where (`needNewBodyStream`).
+    private var streams: [String: (url: URL, offset: Int64)] = [:]
     private var lastProgress: [String: Date] = [:]
     /// When each upload's body started going out, and how much had gone then, for the rate.
     private var started: [String: (date: Date, bytes: Int64)] = [:]
@@ -109,8 +111,17 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : nil
     }
 
-    private func sliceURL(_ path: String) -> URL {
-        slices.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_") + ".rest")
+    /// The rest of `path` from `offset`, for a background upload. Named by the offset, so a retry
+    /// from the same point reuses it instead of copying the rest again.
+    private func sliceURL(_ path: String, offset: Int64) -> URL {
+        slices.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_") + ".\(offset).rest")
+    }
+
+    private func removeSlices(_ path: String) {
+        let prefix = path.replacingOccurrences(of: "/", with: "_") + "."
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: slices.path)) ?? [] where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: slices.appendingPathComponent(name))
+        }
     }
 
     // MARK: CarUploadTransfer
@@ -227,19 +238,32 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
             return false
         }
         var offset = entry.offset
-        var body = url
-        if offset > 0 {
-            let slice = sliceURL(entry.path)
-            do {
-                try FileManager.default.createDirectory(at: slices, withIntermediateDirectories: true)
-                try CarSlice.make(from: url, offset: offset, to: slice)
-                body = slice
-            } catch {
-                offset = 0   // no room for the rest of it: send the whole file
-            }
-        }
         let session = entry.isLarge ? (foreground ? liveLarge : large) : (foreground ? liveSmall : small)
-        let task = session.uploadTask(with: client.request(forUploadOf: entry.path, size: entry.size, offset: offset), fromFile: body)
+        let task: URLSessionUploadTask
+        if offset > 0 && foreground {
+            // An ordinary session reads the file from the offset (`needNewBodyStream`): no copy.
+            task = session.uploadTask(withStreamedRequest: client.request(forUploadOf: entry.path, size: entry.size, offset: offset))
+            lock.withLock { streams[entry.path] = (url, offset) }
+        } else {
+            // A background session sends whole files only, so the rest is copied once (reused if
+            // already there from the same offset).
+            var body = url
+            if offset > 0 {
+                let slice = sliceURL(entry.path, offset: offset)
+                let ready = (try? slice.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init) == entry.size - offset
+                do {
+                    if !ready {
+                        removeSlices(entry.path)
+                        try FileManager.default.createDirectory(at: slices, withIntermediateDirectories: true)
+                        try CarSlice.make(from: url, offset: offset, to: slice)
+                    }
+                    body = slice
+                } catch {
+                    offset = 0   // no room for the rest of it: send the whole file
+                }
+            }
+            task = session.uploadTask(with: client.request(forUploadOf: entry.path, size: entry.size, offset: offset), fromFile: body)
+        }
         task.taskDescription = entry.path
         task.resume()
         if offset > 0 { PlayerLog.network("Car: \(entry.path) resumes at \(offset) of \(entry.size)") }
@@ -247,6 +271,14 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
     }
 
     // MARK: URLSessionDataDelegate
+
+    /// The body of a resumed upload in an ordinary session: the file from where the box got to.
+    func urlSession(_ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void) {
+        guard let path = task.taskDescription, let (url, offset) = lock.withLock({ streams[path] }),
+              let stream = InputStream(url: url) else { return completionHandler(nil) }
+        stream.setProperty(NSNumber(value: offset), forKey: .fileCurrentOffsetKey)
+        completionHandler(stream)
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.withLock { bodies[dataTask.taskIdentifier, default: Data()].append(data) }
@@ -275,7 +307,8 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         guard let path = task.taskDescription else { return }
         let body = lock.withLock { bodies.removeValue(forKey: task.taskIdentifier) }
         if let error = error as NSError?, error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
-        try? FileManager.default.removeItem(at: sliceURL(path))
+        lock.withLock { streams[path] = nil }
+        removeSlices(path)
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let answer = status.map { "\($0)" } ?? (error?.localizedDescription ?? "no answer")
         Task { @MainActor in self.model?.noteAnswer(answer) }
