@@ -108,31 +108,39 @@ final class CarSyncModel {
     /// so pairing and the guards can be offered. `findFor`: how long to keep looking for the box.
     func sync(interactive: Bool, findFor seconds: TimeInterval = 0, confirmRemoval: Bool = false, replace: Bool = false) async {
         // One at a time. One asked for meanwhile (a second download finished) runs once more after,
-        // so what it would have sent isn't left for the next wake.
-        if running != nil {
+        // so what it would have sent isn't left for the next wake. `running` covers the runs after
+        // too, so a caller waits on it once. (Waiting in a loop on a task that had already
+        // finished never gave the main actor back: the app hung and iOS killed it, build 34.)
+        if let running {
             again = true
             againInteractive = againInteractive || interactive
-            // Returns once the run after is done too.
-            while let running { await running.value }
+            await running.value
             return
         }
         let release = Self.keepAlive?("Car sync")
         defer { release?() }
-        var first = true
-        repeat {
-            // The run after takes whether anyone who asked meanwhile is on screen (to offer pairing).
-            let interactive = first ? interactive : againInteractive
-            again = false
-            againInteractive = false
-            let task = Task { [first] in
+        let task = Task {
+            var first = true
+            repeat {
+                // A run after takes whether anyone who asked meanwhile is on screen (to offer pairing).
+                let interactive = first ? interactive : againInteractive
+                again = false
+                againInteractive = false
                 await run(interactive: interactive, findFor: first ? seconds : 0, confirmRemoval: first && confirmRemoval,
                           replace: first && replace)
-            }
-            running = task
-            await task.value
-            running = nil
-            first = false
-        } while again
+                first = false
+            } while again
+        }
+        running = task
+        await task.value
+        running = nil
+        // Asked for in the moment between the last run's end and here: run it now.
+        if again {
+            let interactive = againInteractive
+            again = false
+            againInteractive = false
+            await sync(interactive: interactive)
+        }
     }
 
     private func run(interactive: Bool, findFor seconds: TimeInterval, confirmRemoval: Bool, replace: Bool) async {

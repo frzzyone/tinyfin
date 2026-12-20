@@ -200,6 +200,19 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(released, held.count, "and gives it back when done")
     }
 
+    func testSyncsAskedForTogetherAllReturn() async throws {
+        // Build 34 hung here: a second caller looped on the finished task without yielding, the
+        // first never cleared it, and iOS killed the app.
+        let (model, _) = try makeModel(["finch"])
+        await pair(model)
+        async let first: Void = model.sync(interactive: false)
+        async let second: Void = model.sync(interactive: true)
+        async let third: Void = model.sync(interactive: false)
+        _ = await (first, second, third)
+        await model.sync(interactive: true)   // and the next one still runs
+        XCTAssertEqual(model.state, .ready)
+    }
+
     func testInCarSurvivesARelaunchWithTheCarOff() async throws {
         let (model, downloads) = try makeModel(["finch"])
         await pair(model)
