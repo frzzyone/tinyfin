@@ -47,6 +47,14 @@ queue without a download. A title SHALL stay queued while the phone cannot reach
 - **WHEN** the Mac queues an episode the phone already holds
 - **THEN** the phone takes it off the queue and keeps its one copy
 
+#### Scenario: Watched since it was queued
+- **WHEN** the user marks a queued title watched before the phone takes it
+- **THEN** it leaves the queue and is not downloaded; one queued after it was watched (to watch again) still downloads
+
+#### Scenario: Watched while downloading
+- **WHEN** a download on the phone has not finished and the title is marked watched (on any device)
+- **THEN** the download is cancelled at the next sync; a finished download stays
+
 #### Scenario: Server out of reach
 - **WHEN** the phone syncs with no connection to the server
 - **THEN** the queue is unchanged, and the title is taken at the next sync that reaches the server

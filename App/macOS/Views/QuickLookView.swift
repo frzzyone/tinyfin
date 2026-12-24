@@ -160,6 +160,15 @@ struct QuickLookView: View {
             if !played { updated.userData?.playbackPositionTicks = 0 }
             onUpdate(updated)
             markError = nil
+            // Marked watched while queued for the phone: off the queue (the phone would skip it anyway).
+            if played, let prefs = try? await client.customPreferences(id: SendToPhone.recordId) {
+                let off = SendToPhone.watchedSinceQueued([updated], prefs: prefs)
+                if !off.isEmpty {
+                    let unqueued = SendToPhone.setting(off, queued: false, in: prefs)
+                    try? await client.setCustomPreferences(unqueued, id: SendToPhone.recordId)
+                    sendPrefs = unqueued
+                }
+            }
         } catch {
             markError = describe(error)
         }

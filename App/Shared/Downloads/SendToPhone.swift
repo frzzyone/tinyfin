@@ -76,6 +76,23 @@ enum SendToPhone {
         return queued.isEmpty ? nil : setting(queued, queued: false, in: prefs)
     }
 
+    /// When the Mac queued `itemId`, or nil when it isn't queued.
+    static func queuedAt(_ itemId: String, in prefs: [String: String]) -> Date? {
+        prefs[itemPrefix + itemId].flatMap(ProgressQueue.date)
+    }
+
+    /// Watched, and last played after `date`: marked watched (or finished) since it was queued or
+    /// its download began. One queued already watched, to watch again, isn't.
+    static func watched(_ item: BaseItem, since date: Date) -> Bool {
+        guard item.userData?.played == true, let last = item.userData?.lastPlayedDate.flatMap(ProgressQueue.date) else { return false }
+        return last > date
+    }
+
+    /// Of `items`, the queued ones watched since they were queued: they come off the queue.
+    static func watchedSinceQueued(_ items: [BaseItem], prefs: [String: String]) -> [String] {
+        items.filter { item in queuedAt(item.id, in: prefs).map { watched(item, since: $0) } ?? false }.map(\.id)
+    }
+
     /// Queued item ids, oldest first.
     static func queued(_ prefs: [String: String]) -> [String] {
         prefs.filter { $0.key.hasPrefix(itemPrefix) }

@@ -339,13 +339,32 @@ final class Downloads {
     /// Titles the Mac queued (`SendToPhone`), downloaded as if tapped here. One already here, or
     /// gone from the server, leaves the queue too; any other failure leaves the rest for next time.
     /// Before Smart Downloads and Downloads for you, so they count against those.
+    /// Downloads not finished yet that were marked watched (or watched elsewhere) since they
+    /// began: cancelled. Finished ones stay; Downloads for you deletes its own when the plan moves on.
+    private func cancelWatched(_ server: DownloadServer) async {
+        for record in records where !record.isDone && record.id != playingId {
+            guard let remote = try? await server.userData(itemId: record.id) else { continue }
+            var item = record.item
+            item.userData = remote
+            guard SendToPhone.watched(item, since: record.added), self.record(record.id)?.isDone == false else { continue }
+            PlayerLog.network("Download: \(record.id) watched since it began, cancelled")
+            delete(record.id, byUser: false)
+        }
+    }
+
     private func takeSent(_ server: DownloadServer) async -> (prefs: [String: String], taken: [String])? {
         guard let prefs = try? await server.customPreferences(id: SendToPhone.recordId) else { return nil }
         var taken: [String] = []
         for id in SendToPhone.queued(prefs) {
             if record(id) == nil {
                 do {
-                    await download(try await server.item(id: id))
+                    let item = try await server.item(id: id)
+                    // Marked watched since the Mac queued it: taken off the queue, not downloaded.
+                    if let queued = SendToPhone.queuedAt(id, in: prefs), SendToPhone.watched(item, since: queued) {
+                        PlayerLog.network("Download: \(id) watched since it was queued, not downloaded")
+                    } else {
+                        await download(item)
+                    }
                 } catch JellyfinError.server(status: 404, _) {
                 } catch {
                     break
@@ -575,6 +594,7 @@ final class Downloads {
         pruneSubtitles()
         let settled = await queue.flush(to: server)
         await refreshProgress(server)
+        await cancelWatched(server)
         let sent = await takeSent(server)
         await fetchMissingPosters(server)
         for (id, watched) in settled where watched {

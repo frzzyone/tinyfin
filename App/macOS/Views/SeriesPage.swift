@@ -52,6 +52,17 @@ struct SeriesPage: View {
         }
     }
 
+    /// Episodes queued for the phone and now marked watched come off the queue (the phone would
+    /// skip them anyway); ones queued to watch again were watched before and stay.
+    private func unqueueWatched() async {
+        guard let client = model.client,
+              let episodes = try? await client.allEpisodes(seriesId: series.id),
+              let prefs = try? await client.customPreferences(id: SendToPhone.recordId) else { return }
+        let off = SendToPhone.watchedSinceQueued(episodes, prefs: prefs)
+        guard !off.isEmpty else { return }
+        try? await client.setCustomPreferences(SendToPhone.setting(off, queued: false, in: prefs), id: SendToPhone.recordId)
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(shown.displayName).font(.system(size: 34, weight: .bold)).foregroundStyle(BrowserStyle.text).lineLimit(2)
@@ -61,7 +72,14 @@ struct SeriesPage: View {
                     ActionButton(title: label, icon: "play.fill", role: .primary) { onPlay(next, next.resumePositionSeconds != nil) }
                 }
                 if let page {
-                    ActionButton(title: page.watched ? "Mark unwatched" : "Mark watched") { Task { await page.mark(!page.watched) } }
+                    ActionButton(title: page.watched ? "Mark unwatched" : "Mark watched") {
+                        Task {
+                            let played = !page.watched
+                            await page.mark(played)
+                            if played { await unqueueWatched() }
+                            sendReload += 1
+                        }
+                    }
                 }
                 SendSeriesButton(series: shown, error: $sendError, reload: sendReload)
             }

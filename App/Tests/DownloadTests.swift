@@ -554,6 +554,44 @@ final class DownloadsTests: XCTestCase {
                        "taken; what the phone holds; the phone marked; nothing of Jellyfin's")
     }
 
+    func testWatchedSinceQueuedIsNotDownloadedAndWatchedSinceBeganIsCancelled() async throws {
+        // Queued at 10:00: one marked watched at 11:00, one watched before (queued to watch again).
+        var marked = film("marked", bitrate: 5_000_000)
+        marked.userData = UserItemData(played: true, lastPlayedDate: "2026-11-30T11:00:00.0000000Z")
+        var again = film("again", bitrate: 5_000_000)
+        again.userData = UserItemData(played: true, lastPlayedDate: "2026-11-29T20:00:00.0000000Z")
+        server.items = ["marked": marked, "again": again]
+        server.streams = ["marked": stream(marked, copy: false), "again": stream(again, copy: false)]
+        server.prefs = ["item.marked": "2026-11-30T10:00:00Z", "item.again": "2026-11-30T10:00:01Z"]
+        let downloads = makeDownloads()
+        await downloads.sync()
+        XCTAssertNil(downloads.record("marked"), "watched since it was queued: not downloaded")
+        XCTAssertNotNil(downloads.record("again"), "queued to watch again: downloaded")
+        XCTAssertFalse(SendToPhone.isQueued("marked", in: server.prefs ?? [:]), "and off the queue")
+
+        // Downloading, then marked watched elsewhere: cancelled at the next sync.
+        server.userData["again"] = UserItemData(played: true, lastPlayedDate: ISO8601DateFormatter().string(from: Date().addingTimeInterval(60)))
+        await downloads.sync()
+        XCTAssertNil(downloads.record("again"))
+        XCTAssertTrue(transfer.cancelled.contains("again"))
+    }
+
+    func testWatchedSinceRule() {
+        let queued = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
+        func item(_ played: Bool, _ last: String?) -> BaseItem {
+            var item = BaseItem(id: "x", name: "X", type: .episode)
+            item.userData = UserItemData(played: played, lastPlayedDate: last)
+            return item
+        }
+        XCTAssertTrue(SendToPhone.watched(item(true, "2026-11-30T10:00:05.1234567Z"), since: queued))
+        XCTAssertFalse(SendToPhone.watched(item(true, "2026-11-30T09:59:00Z"), since: queued), "watched before: to watch again")
+        XCTAssertFalse(SendToPhone.watched(item(false, "2026-11-30T11:00:00Z"), since: queued), "started, not watched")
+        XCTAssertFalse(SendToPhone.watched(item(true, nil), since: queued))
+        let prefs = ["item.x": "2026-11-30T10:00:00Z"]
+        XCTAssertEqual(SendToPhone.watchedSinceQueued([item(true, "2026-11-30T12:00:00Z")], prefs: prefs), ["x"])
+        XCTAssertEqual(SendToPhone.watchedSinceQueued([item(true, "2026-11-30T09:00:00Z")], prefs: prefs), [])
+    }
+
     /// The Mac shows On phone from what the last sync wrote, so a delete reaches it at the next one.
     func testWhatThePhoneHoldsIsWrittenOnlyWhenItChanges() async {
         let had = film("had", bitrate: 5_000_000)
