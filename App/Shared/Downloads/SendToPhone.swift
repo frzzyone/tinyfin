@@ -81,10 +81,12 @@ enum SendToPhone {
         prefs[itemPrefix + itemId].flatMap(ProgressQueue.date)
     }
 
-    /// Watched, and last played after `date`: marked watched (or finished) since it was queued or
-    /// its download began. One queued already watched, to watch again, isn't.
+    /// Watched, at its start, and last played after `date`: marked watched (or finished) since it
+    /// was queued or its download began. Not one queued already watched, to watch again, nor one
+    /// such being watched again now (Jellyfin keeps it played, with a position).
     static func watched(_ item: BaseItem, since date: Date) -> Bool {
-        guard item.userData?.played == true, let last = item.userData?.lastPlayedDate.flatMap(ProgressQueue.date) else { return false }
+        guard let data = item.userData, data.played == true, (data.playbackPositionTicks ?? 0) == 0,
+              let last = data.lastPlayedDate.flatMap(ProgressQueue.date) else { return false }
         return last > date
     }
 

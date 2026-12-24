@@ -122,10 +122,21 @@ extension JellyfinClient {
         return result.items.map { NameGuidPair(id: $0.id, name: $0.name) }
     }
 
-    /// Marks the item watched (or not) and returns its new user data.
+    /// Marks the item watched (or not) and returns its new user data. Marked watched, its last
+    /// played time becomes `now`: without `datePlayed` Jellyfin keeps the old time of an item
+    /// already started, and the phone couldn't tell it was marked since it was queued.
     public func markPlayed(_ itemId: String, played: Bool) async throws -> UserItemData {
-        let request = makeRequest(played ? "POST" : "DELETE", "/UserPlayedItems/\(itemId)",
-                                  query: ["userId": try requireUserId()])
+        try await markPlayed(itemId, played: played, now: Date())
+    }
+
+    public func markPlayed(_ itemId: String, played: Bool, now: Date) async throws -> UserItemData {
+        var query = ["userId": try requireUserId()]
+        if played {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            query["datePlayed"] = formatter.string(from: now)
+        }
+        let request = makeRequest(played ? "POST" : "DELETE", "/UserPlayedItems/\(itemId)", query: query)
         return try decode(await send(request))
     }
 

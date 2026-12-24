@@ -79,6 +79,8 @@ final class Downloads {
     }
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var beginning: Set<String> = []
+    /// When unfinished downloads were last checked for being watched (internal for tests).
+    @ObservationIgnored var lastWatchedCheck: Date?
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
@@ -336,22 +338,36 @@ final class Downloads {
         }
     }
 
-    /// Titles the Mac queued (`SendToPhone`), downloaded as if tapped here. One already here, or
-    /// gone from the server, leaves the queue too; any other failure leaves the rest for next time.
-    /// Before Smart Downloads and Downloads for you, so they count against those.
     /// Downloads not finished yet that were marked watched (or watched elsewhere) since they
-    /// began: cancelled. Finished ones stay; Downloads for you deletes its own when the plan moves on.
-    private func cancelWatched(_ server: DownloadServer) async {
-        for record in records where !record.isDone && record.id != playingId {
-            guard let remote = try? await server.userData(itemId: record.id) else { continue }
+    /// began: cancelled. Finished ones stay; Downloads for you deletes its own when the plan moves
+    /// on. Failed ones aren't asked about; the rest are asked at once, at most every 5 minutes.
+    private func cancelWatched(_ server: DownloadServer, now: Date = Date()) async {
+        if let last = lastWatchedCheck, now.timeIntervalSince(last) < 5 * 60 { return }
+        lastWatchedCheck = now
+        let unfinished = records.filter { record in
+            if case .failed = record.status { return false }
+            return !record.isDone && record.id != playingId
+        }
+        let answers = await withTaskGroup(of: (String, UserItemData?).self) { group in
+            for record in unfinished { group.addTask { (record.id, try? await server.userData(itemId: record.id)) } }
+            var all: [String: UserItemData] = [:]
+            for await (id, data) in group { all[id] = data }
+            return all
+        }
+        for record in unfinished {
+            guard let remote = answers[record.id] else { continue }
             var item = record.item
             item.userData = remote
-            guard SendToPhone.watched(item, since: record.added), self.record(record.id)?.isDone == false else { continue }
+            guard SendToPhone.watched(item, since: record.added), self.record(record.id)?.isDone == false,
+                  record.id != playingId else { continue }
             PlayerLog.network("Download: \(record.id) watched since it began, cancelled")
             delete(record.id, byUser: false)
         }
     }
 
+    /// Titles the Mac queued (`SendToPhone`), downloaded as if tapped here. One already here, or
+    /// gone from the server, leaves the queue too; any other failure leaves the rest for next time.
+    /// Before Smart Downloads and Downloads for you, so they count against those.
     private func takeSent(_ server: DownloadServer) async -> (prefs: [String: String], taken: [String])? {
         guard let prefs = try? await server.customPreferences(id: SendToPhone.recordId) else { return nil }
         var taken: [String] = []
@@ -439,6 +455,8 @@ final class Downloads {
             // Probing reads megabytes of the file: off the main actor.
             let probe = self.probe
             let info = try await Task.detached { try probe(url) }.value
+            // Deleted while the file was read (by the user, or cancelled as watched): stays deleted.
+            guard self.record(id) != nil else { return }
             let runtime = Ticks.seconds(record.item.runTimeTicks ?? 0)
             // A copy the server stopped early can still end like a whole response. Not retried: its
             // encode failed (a full transcode disk cut The Tin Drum off twice at 8.1 GB), and each

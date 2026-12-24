@@ -346,11 +346,14 @@ final class DiscoveryEndpointTests: XCTestCase {
         server.on("POST", "/UserPlayedItems/m", json: #"{"Played":true,"PlayedPercentage":100}"#)
         server.on("DELETE", "/UserPlayedItems/m", json: #"{"Played":false}"#)
         let client = server.client()
-        let played = try await client.markPlayed("m", played: true)
+        let played = try await client.markPlayed("m", played: true, now: Date(timeIntervalSince1970: 1_794_000_000))
         XCTAssertEqual(played.played, true)
+        XCTAssertEqual(queryValue(server.lastRequest(path: "/UserPlayedItems/m"), "datePlayed"), "2026-11-06T21:20:00.000Z",
+                       "marked now, or Jellyfin keeps an older time")
         let unplayed = try await client.markPlayed("m", played: false)
         XCTAssertEqual(unplayed.played, false)
         XCTAssertEqual(server.lastRequest(path: "/UserPlayedItems/m")?.httpMethod, "DELETE")
+        XCTAssertNil(queryValue(server.lastRequest(path: "/UserPlayedItems/m"), "datePlayed"))
     }
 
     func testUpdateUserDataSendsPositionPlayedAndWhen() async throws {

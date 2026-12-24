@@ -569,8 +569,17 @@ final class DownloadsTests: XCTestCase {
         XCTAssertNotNil(downloads.record("again"), "queued to watch again: downloaded")
         XCTAssertFalse(SendToPhone.isQueued("marked", in: server.prefs ?? [:]), "and off the queue")
 
-        // Downloading, then marked watched elsewhere: cancelled at the next sync.
-        server.userData["again"] = UserItemData(played: true, lastPlayedDate: ISO8601DateFormatter().string(from: Date().addingTimeInterval(60)))
+        // Being watched again elsewhere (played, with a position): kept.
+        let later = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60))
+        server.userData["again"] = UserItemData(playbackPositionTicks: 600_000_000, played: true, lastPlayedDate: later)
+        downloads.lastWatchedCheck = nil
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("again"))
+        // Downloading, then marked watched elsewhere: cancelled at the next check.
+        server.userData["again"] = UserItemData(played: true, lastPlayedDate: later)
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("again"), "at most every 5 minutes")
+        downloads.lastWatchedCheck = nil
         await downloads.sync()
         XCTAssertNil(downloads.record("again"))
         XCTAssertTrue(transfer.cancelled.contains("again"))
@@ -587,6 +596,9 @@ final class DownloadsTests: XCTestCase {
         XCTAssertFalse(SendToPhone.watched(item(true, "2026-11-30T09:59:00Z"), since: queued), "watched before: to watch again")
         XCTAssertFalse(SendToPhone.watched(item(false, "2026-11-30T11:00:00Z"), since: queued), "started, not watched")
         XCTAssertFalse(SendToPhone.watched(item(true, nil), since: queued))
+        var rewatching = item(true, "2026-11-30T11:00:00Z")
+        rewatching.userData?.playbackPositionTicks = 600_000_000
+        XCTAssertFalse(SendToPhone.watched(rewatching, since: queued), "watched before, being watched again now")
         let prefs = ["item.x": "2026-11-30T10:00:00Z"]
         XCTAssertEqual(SendToPhone.watchedSinceQueued([item(true, "2026-11-30T12:00:00Z")], prefs: prefs), ["x"])
         XCTAssertEqual(SendToPhone.watchedSinceQueued([item(true, "2026-11-30T09:00:00Z")], prefs: prefs), [])
