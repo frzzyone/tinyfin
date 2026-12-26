@@ -36,7 +36,7 @@ final class EngineTests: XCTestCase {
                 }
             }
             if pass == 20 { before = memoryFootprintMB() }
-            await pipeline.seek(to: 0)
+            await pipeline.seek(to: 0, serial: 1)
         }
         XCTAssertLessThan(memoryFootprintMB() - before, 50, "MB kept after reading the file 280 more times (150 MB)")
     }
@@ -243,16 +243,37 @@ final class EngineTests: XCTestCase {
             defer { engine.stop() }
             try await engine.prepare(source: MediaSource(url: url, timelineOffset: -info.start), startAt: 0)
             let end = try XCTUnwrap(engine.duration)
-            engine.play()
+            // Paused: on a machine that stalls, playing here could rightly reach the end.
             for _ in 0..<15 {
                 async let one: Void = engine.seek(to: 1)
                 async let two: Void = engine.seek(to: end - 1.5)
                 _ = await (one, two)
+                XCTAssertEqual(engine.state, .paused, engine.debugSummary)
             }
             await engine.seek(to: end - 1.5)
+            engine.play()
             let ended = await waitFor(8) { engine.state == .ended }
             XCTAssertTrue(ended, "\(name) never ended: \(engine.debugSummary)")
         }
+    }
+
+    /// Two quick skips reach the reader in either order. With the older one last, the clock was at the
+    /// new place and the reader at the old one, with everything between still to read.
+    func testAnOlderSeekArrivingLastDoesNotMoveTheReader() async throws {
+        let url = try Fixtures.url("longgop.ts")
+        let pipeline = Pipeline(source: MediaSource(url: url, timelineOffset: -(try MediaFileInfo.read(url).start)), allowDolbyVision: false)
+        defer { pipeline.stop() }
+        try pipeline.open(startAt: 0)
+        pipeline.start()
+        await pipeline.seek(to: 26, serial: 2)
+        await pipeline.seek(to: 2, serial: 1)
+        let queued = await waitFor(3) { pipeline.videoQueue.duration > 1 }
+        XCTAssertTrue(queued)
+        XCTAssertEqual(try XCTUnwrap(pipeline.videoQueue.peek()).time, 24, accuracy: 0.2)
+        await pipeline.seek(to: 14, serial: 3)
+        let moved = await waitFor(3) { pipeline.videoQueue.duration > 1 }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(try XCTUnwrap(pipeline.videoQueue.peek()).time, 12, accuracy: 0.2)
     }
 
     /// Each seek reads several MB back to the keyframe: they must not pile up until the player closes.

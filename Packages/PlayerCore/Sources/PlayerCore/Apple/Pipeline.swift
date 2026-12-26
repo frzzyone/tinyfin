@@ -54,6 +54,7 @@ final class Pipeline: @unchecked Sendable {
     private var pendingSeek: Double?
     /// Another audio stream of the same input, taken by the reader with the next seek.
     private var pendingAudioStream: Int?
+    private var newestSeek = (serial: Int.min, time: 0.0)
     private var seekWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var failure: String?
     private var consecutiveErrors = 0
@@ -173,9 +174,14 @@ final class Pipeline: @unchecked Sendable {
         demuxer.interrupt()
     }
 
-    /// Repositions the reader at the keyframe before `time` and flushes queued packets.
-    func seek(to time: Double, audioStream: Int? = nil) async {
+    /// Repositions the reader at the keyframe before `time` and flushes queued packets. Two quick
+    /// seeks can get here in either order: whichever is last, the reader goes where the one with the
+    /// highest `serial` wants, as the clock does.
+    func seek(to time: Double, serial: Int, audioStream: Int? = nil) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            condition.lock()
+            if serial >= newestSeek.serial { newestSeek = (serial, time) }
+            condition.unlock()
             // Interrupt before the seek is visible: the reader clears the interrupt when it takes
             // the seek, so one set afterwards could outlast it and fail every read from then on
             // (buffering forever with empty queues). Not under `condition`: a blocked push holds
@@ -189,7 +195,7 @@ final class Pipeline: @unchecked Sendable {
                 continuation.resume()
                 return
             }
-            pendingSeek = time
+            pendingSeek = newestSeek.time
             if let audioStream { pendingAudioStream = audioStream }
             seekWaiters.append(continuation)
             condition.broadcast()

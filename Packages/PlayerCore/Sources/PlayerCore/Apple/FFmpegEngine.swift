@@ -282,7 +282,7 @@ public final class FFmpegEngine: PlaybackEngine, @unchecked Sendable {
             setState(.buffering)
             return (active, seekSerial)
         }) else { return }
-        await pipeline.seek(to: target, audioStream: audioTrack)
+        await pipeline.seek(to: target, serial: serial, audioStream: audioTrack)
         // Two quick skips finish in either order: only the newest sets the clock.
         let latest = queue.sync { () -> Bool in
             guard active === pipeline, seekSerial == serial else { return false }
