@@ -538,17 +538,17 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(shown, "the last sheet, from the phone")
     }
 
-    /// Answers a sheet by its number: 0 a picture, 1 a login page with status 200, 2 a 404; from 3 on
-    /// no connection.
+    /// Answers a sheet by its number: 0 a picture, 1 a login page with status 200, 2 a 404, 3 a proxy's
+    /// 502; from 4 on no connection.
     final class SheetHost: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "sheets.test" }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
         override func startLoading() {
             let index = Int(request.url!.deletingPathExtension().lastPathComponent)!
-            guard index < 3 else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
+            guard index < 4 else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
             let body = index == 0 ? try! trickplaySheetFixture() : Data("<html>Sign in to the hotel Wi-Fi</html>".utf8)
-            let response = HTTPURLResponse(url: request.url!, statusCode: index == 2 ? 404 : 200, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: [200, 200, 404, 502][index], httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
@@ -587,7 +587,11 @@ final class DownloadsTests: XCTestCase {
         try await add("far2", skipping: 0..<3)
         await downloads.startNext()
         await downloads.previewsTask?.value
-        XCTAssertEqual(server.previewAsks, [3], "the second title isn't tried")
+        XCTAssertEqual(server.previewAsks, [3], "502: the second title isn't tried")
+        for id in ["far", "far2"] { try Data("here".utf8).write(to: downloads.store.file(id, LocalPlaybackService.previewFile(width: 4, index: 3))) }
+        await downloads.startNext()
+        await downloads.previewsTask?.value
+        XCTAssertEqual(server.previewAsks, [3, 4], "tried again, and no connection ends it too")
     }
 
     /// Films already on the phone, saved before the server had made the pictures or the app kept them.

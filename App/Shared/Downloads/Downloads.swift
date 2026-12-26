@@ -341,7 +341,10 @@ final class Downloads {
         request.allowsCellularAccess = false   // like the downloads; a remux's picture tracks are hundreds of MB
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return .unreachable }
         guard record(id) != nil else { return .gone }
-        guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, accept(data) else { return .refused }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+        // A proxy's answer while the server restarts is no refusal.
+        if Self.isOffline(JellyfinError.server(status: status, message: nil)) { return .unreachable }
+        guard status == 200, accept(data) else { return .refused }
         guard (try? data.write(to: store.file(id, name), options: .atomic)) != nil else { return .refused }
         if name == LocalPlaybackService.posterFile { postersArrived += 1 }
         return .saved
