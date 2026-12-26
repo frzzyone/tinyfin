@@ -113,7 +113,8 @@ are watching and three Continue watching films ready by itself, up to 30 GB. Whe
 can't be reached (no connection, or a server only reachable at home), the iPhone browses what it
 last loaded: Home leads with the downloads you're in the middle of and the next downloaded
 episodes, other titles are dimmed as Not downloaded, and Search finds titles by name; it goes back
-to normal by itself once the server answers. Signing out deletes the downloads and the saved pages. On the Mac, Download to
+to normal by itself once the server answers. Signing out deletes the downloads and the saved pages. Downloads keep the server's preview
+pictures, so scrubbing one shows where you are with no connection. On the Mac, Download to
 phone in a title's quick look queues it on your server; the phone downloads it the next time it
 syncs (when you open it, or in the background when iOS allows). Titles already on the phone show
 On phone instead. On a series' page (or its quick look), Download to phone queues the next

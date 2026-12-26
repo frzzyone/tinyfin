@@ -182,6 +182,12 @@ public struct TrickplayInfo: Codable, Sendable, Equatable {
         self.interval = interval
     }
 
+    /// How many sheets hold all the pictures.
+    public var sheetCount: Int {
+        let perSheet = tileWidth * tileHeight
+        return perSheet > 0 ? (max(0, thumbnailCount) + perSheet - 1) / perSheet : 0
+    }
+
     /// Which sheet holds the picture for `seconds`, and where it is in that sheet (pixels).
     public func tile(at seconds: Double) -> (sheet: Int, x: Int, y: Int) {
         let perSheet = max(1, tileWidth * tileHeight)

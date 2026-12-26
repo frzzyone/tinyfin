@@ -400,6 +400,11 @@ final class DownloadsTests: XCTestCase {
             subtitleAsks.append(streamIndex)
             return files.appendingPathComponent("sub\(streamIndex).\(picture ? "sup" : "srt")")
         }
+        var previewAsks: [Int] = []
+        func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL {
+            previewAsks.append(index)
+            return files.appendingPathComponent("sheet-\(mediaSourceId)-\(width)-\(index).jpg")
+        }
         func posterURL(for item: BaseItem) -> URL? { files.appendingPathComponent("poster-\(item.id).jpg") }
     }
 
@@ -496,6 +501,52 @@ final class DownloadsTests: XCTestCase {
         await downloads.sync()
         XCTAssertEqual(try? Data(contentsOf: poster), Data("JPEG".utf8))
         XCTAssertTrue(redrawn, "the row redraws: its record didn't change, the file did")
+    }
+
+    /// Saved with the film, so scrubbing it shows pictures with no connection. A sheet that didn't
+    /// come is asked for on the next sync; the ones here aren't asked for again.
+    func testScrubPreviewsComeWithTheDownload() async throws {
+        var item = film("small", bitrate: 5_000_000)
+        item.trickplay = ["src": ["4": smallTrickplay]]   // 20 pictures, 4 a sheet
+        server.items["small"] = item
+        server.streams["small"] = stream(item, copy: false)
+        let sheet = try trickplaySheetFixture()
+        for index in 0..<3 { try sheet.write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        XCTAssertEqual(server.previewAsks, [0, 1, 2, 3], "stops at the first that doesn't come")
+        try await finish(downloads, "small")
+        for index in 3..<5 { try sheet.write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
+        server.previewAsks = []
+        await downloads.sync()
+        XCTAssertEqual(server.previewAsks, [3, 4])
+        await downloads.sync()
+        XCTAssertEqual(server.previewAsks, [3, 4], "all here")
+
+        let service = try XCTUnwrap(downloads.playbackService(for: item))
+        let playing = try await service.item(id: "small")
+        let previews = try XCTUnwrap(PlaybackController.previews(for: playing, mediaSourceId: "src", service: service))
+        _ = previews.image(at: 195)
+        let shown = await eventually { previews.image(at: 195) != nil }
+        XCTAssertTrue(shown, "the last sheet, from the phone")
+    }
+
+    /// Films already on the phone, saved before the server had made the pictures or the app kept them.
+    func testAnOlderDownloadGetsItsScrubPreviews() async throws {
+        let item = film("small", bitrate: 5_000_000)
+        server.items["small"] = item
+        server.streams["small"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "small")
+        var made = item
+        made.trickplay = ["src": ["4": smallTrickplay]]
+        server.items["small"] = made
+        for index in 0..<5 { try trickplaySheetFixture().write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
+        await downloads.sync()
+        XCTAssertEqual(server.previewAsks, [0, 1, 2, 3, 4])
+        XCTAssertEqual(downloads.record("small")?.item.trickplay, made.trickplay)
+        XCTAssertEqual(DownloadStore(root: root.appendingPathComponent("store")).record(id: "small")?.item.trickplay, made.trickplay, "kept for the next launch")
     }
 
     /// Avatar's English track: the server was still pulling it out of the remux when the download

@@ -226,7 +226,7 @@ final class PlaybackController {
             if previews?.info != full.trickplay(for: stream.mediaSourceId) {
                 previews = Self.previews(for: full, mediaSourceId: stream.mediaSourceId, service: service)
                 PlayerLog.engine(previews.map { "Scrub previews: \($0.info.width) px, \($0.info.thumbnailCount) pictures every \($0.info.interval) ms" }
-                                 ?? "Scrub previews: none (no trickplay on the server, or a download)")
+                                 ?? "Scrub previews: none (no trickplay on the server)")
             }
             subtitleOptions = Self.subtitleOptions(stream.mediaSource)
             audioOptions = Self.audioOptions(stream.mediaSource)
@@ -430,7 +430,7 @@ final class PlaybackController {
     }
 
     static func previews(for item: BaseItem, mediaSourceId: String, service: PlaybackService) -> TrickplayPreviews? {
-        guard !service.isDownloaded, let info = item.trickplay(for: mediaSourceId) else { return nil }
+        guard let info = item.trickplay(for: mediaSourceId) else { return nil }
         let itemId = item.id
         return TrickplayPreviews(info: info) { index in
             try await service.trickplaySheet(itemId: itemId, mediaSourceId: mediaSourceId, width: info.width, index: index)

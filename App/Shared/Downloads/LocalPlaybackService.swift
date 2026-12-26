@@ -36,9 +36,9 @@ struct LocalPlaybackService: PlaybackService {
         try Data(contentsOf: folder.appendingPathComponent(Self.subtitleFile(streamIndex, picture: false)))
     }
 
-    /// Sheets aren't downloaded; the player doesn't ask a download for previews.
+    /// Saved beside the film; one that didn't come scrubs with the time only.
     func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data {
-        throw URLError(.fileDoesNotExist)
+        try Data(contentsOf: folder.appendingPathComponent(Self.previewFile(width: width, index: index)))
     }
 
     func pictureSubtitleData(itemId: String, mediaSourceId: String, streamIndex: Int, wait: TimeInterval) async throws -> Data {
@@ -56,5 +56,6 @@ struct LocalPlaybackService: PlaybackService {
     func endEncoding(playSessionId: String) async throws {}
 
     static let posterFile = "poster.jpg"
+    static func previewFile(width: Int, index: Int) -> String { "preview-\(width)-\(index).jpg" }
     static func subtitleFile(_ index: Int, picture: Bool) -> String { "sub-\(index).\(picture ? "sup" : "srt")" }
 }

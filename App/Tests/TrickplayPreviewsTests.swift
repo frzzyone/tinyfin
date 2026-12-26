@@ -114,12 +114,12 @@ final class TrickplayPreviewsTests: XCTestCase {
         XCTAssertEqual(ScrubPreview.height(smallTrickplay, width: 200), 100)
     }
 
-    func testADownloadOrATitleWithoutTrickplayHasNoPreviews() async {
+    func testADownloadHasPreviewsAndATitleWithoutTrickplayHasNone() async {
         var item = movie()
         item.trickplay = ["src": ["4": smallTrickplay]]
         let service = FakeService(item: item)
         service.downloaded = true
-        XCTAssertNil(PlaybackController.previews(for: item, mediaSourceId: "src", service: service))
+        XCTAssertNotNil(PlaybackController.previews(for: item, mediaSourceId: "src", service: service))
         XCTAssertNil(PlaybackController.previews(for: movie(), mediaSourceId: "src", service: FakeService(item: movie())))
     }
 }

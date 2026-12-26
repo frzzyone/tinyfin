@@ -236,6 +236,11 @@ extension JellyfinClient {
                                    query: ["mediaSourceId": mediaSourceId]))
     }
 
+    /// The same sheet's address, for a download that saves it.
+    public func trickplaySheetURL(itemId: String, mediaSourceId: String?, width: Int, index: Int) -> URL {
+        url("/Videos/\(itemId)/Trickplay/\(width)/\(index).jpg", query: ["mediaSourceId": mediaSourceId])
+    }
+
     /// Primary image URL. Images are public for authenticated sessions via the tag.
     public func primaryImageURL(for item: BaseItem, maxHeight: Int = 450) -> URL? {
         guard let tag = item.imageTags?["Primary"] else { return nil }

@@ -28,6 +28,8 @@ protocol DownloadServer: ProgressServer {
     func request(_ url: URL) -> URLRequest
     func subtitleURL(itemId: String, mediaSourceId: String, streamIndex: Int, picture: Bool) -> URL
     func posterURL(for item: BaseItem) -> URL?
+    /// One sheet of the scrub previews.
+    func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL
     /// Tinyfin's own strings on the server: the queue the Mac fills (`SendToPhone`).
     func customPreferences(id: String) async throws -> [String: String]
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws
@@ -84,6 +86,8 @@ final class Downloads {
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
     /// sends would otherwise hold every sync for its timeout, and each ask re-reads the whole file.
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
+    /// Titles whose scrub previews are all here, or that have none.
+    @ObservationIgnored private var previewsSettled: Set<String> = []
     @ObservationIgnored private var lastProgressRefresh: Date?
     /// Counts sign-outs, so work started before one doesn't write after it.
     @ObservationIgnored private var accountGeneration = 0
@@ -179,6 +183,7 @@ final class Downloads {
             beginning.remove(record.id)
             done = true
             await fetchExtras(record, subtitles: subtitles, server: server)
+            await fetchPreviews(record.id, server: server)
         } catch where Self.isOffline(error) {
             // The connection dropped before the transfer began (common on cellular), or iOS ended
             // the background time: stay queued, and the next sync or launch begins it again. Only a
@@ -336,6 +341,35 @@ final class Downloads {
         for record in records where !FileManager.default.fileExists(atPath: store.file(record.id, LocalPlaybackService.posterFile).path) {
             if let url = server.posterURL(for: record.item) { await fetch(url, to: LocalPlaybackService.posterFile, of: record.id, server: server) }
         }
+    }
+
+    /// Scrub previews that didn't come with their download, or were never asked for (downloads from
+    /// before they were saved). A title is asked about once until the app starts again, unless the
+    /// server couldn't be reached.
+    private func fetchMissingPreviews(_ server: DownloadServer) async {
+        for record in records where record.isDone && !previewsSettled.contains(record.id) {
+            if record.item.trickplay(for: record.source?.id) == nil {
+                // Made since, or the record is older than the pictures: the server knows.
+                guard let full = try? await server.item(id: record.id), var current = self.record(record.id) else { continue }
+                guard full.trickplay(for: current.source?.id) != nil else { previewsSettled.insert(record.id); continue }
+                current.item.trickplay = full.trickplay
+                save(current)
+            }
+            await fetchPreviews(record.id, server: server)
+        }
+    }
+
+    /// Saves the sheets of a title's scrub previews that aren't here yet (about 1 MB for each 16
+    /// minutes of film). Stops at the first that doesn't come; the next sync goes on from there.
+    private func fetchPreviews(_ id: String, server: DownloadServer) async {
+        guard let record = record(id), let info = record.item.trickplay(for: record.source?.id) else { return }
+        for index in 0..<info.sheetCount {
+            let name = LocalPlaybackService.previewFile(width: info.width, index: index)
+            if FileManager.default.fileExists(atPath: store.file(id, name).path) { continue }
+            let url = server.previewURL(itemId: id, mediaSourceId: record.source?.id ?? id, width: info.width, index: index)
+            guard await fetch(url, to: name, of: id, server: server) else { return }
+        }
+        previewsSettled.insert(id)
     }
 
     /// Downloads not finished yet that were marked watched (or watched elsewhere) since they
@@ -544,6 +578,7 @@ final class Downloads {
         if byUser && record.kind == .forYou { store.dismissed.insert(id) }
         if record.isDone && !store.carRemovals.contains(id) { store.carRemovals.append(id) }
         store.delete(id)
+        previewsSettled.remove(id)
         records.removeAll { $0.id == id }
         received[id] = nil
     }
@@ -627,6 +662,7 @@ final class Downloads {
               let resume = try? await server.resumeItems(limit: 12) else {
             await startNext()
             await tellTheMac(sent, server: server)
+            await fetchMissingPreviews(server)
             await fetchMissingSubtitles(server)
             return
         }
@@ -648,6 +684,7 @@ final class Downloads {
         for item in plan.download { await download(item, kind: .forYou) }
         await startNext()
         await tellTheMac(sent, server: server)
+        await fetchMissingPreviews(server)
         await fetchMissingSubtitles(server)
     }
 
@@ -718,6 +755,10 @@ struct JellyfinDownloadServer: DownloadServer {
     func subtitleURL(itemId: String, mediaSourceId: String, streamIndex: Int, picture: Bool) -> URL {
         client.externalSubtitleURL(itemId: itemId, mediaSourceId: mediaSourceId, streamIndex: streamIndex,
                                    format: picture ? "sup" : "srt")
+    }
+
+    func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL {
+        client.trickplaySheetURL(itemId: itemId, mediaSourceId: mediaSourceId, width: width, index: index)
     }
 
     /// The series' poster for an episode (what the Downloads tab shows), else the item's.
