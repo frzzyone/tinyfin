@@ -115,7 +115,9 @@ final class Pipeline: @unchecked Sendable {
             pictureDecoders[track.id] = decoder
         }
         if source.pictureSubtitle != nil { _ = decodePictures(of: source.pictureSubtitle) }
-        if startAt > 10 { timelineCheck = startAt }
+        // Not for a file: a download's offset was read from it, and its keyframe can be over 10 s
+        // before the target.
+        if startAt > 10, !source.url.isFileURL { timelineCheck = startAt }
         PlayerLog.engine(String(format: "Open took %.2f s (header+probe %.2f s, positioning %.2f s), seekable=%@",
                                 Date().timeIntervalSince(openStart), opened.timeIntervalSince(openStart),
                                 Date().timeIntervalSince(opened), "\(demuxer.isSeekable)"))

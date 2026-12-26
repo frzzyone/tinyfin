@@ -79,6 +79,28 @@ final class DemuxerTests: XCTestCase {
         XCTAssertEqual(sets.map { NALUnits.type(of: $0, codec: .h264) }, [7, 8])
     }
 
+    /// MPEG-TS has no index: FFmpeg alone lands on any frame, and the picture stood still until the
+    /// next keyframe (up to 10 s in a server's copy). Nothing after the keyframe may be lost.
+    func testSeekInMPEGTSStartsAtTheKeyframeBeforeTheTarget() throws {
+        let url = try Fixtures.url("longgop.ts")
+        let info = try MediaFileInfo.read(url)
+        let demuxer = try openDemuxer(url)
+        demuxer.setTimelineOffset(-info.start)
+        let video = try XCTUnwrap(demuxer.tracks.first { $0.kind == .video }).id
+        for (target, keyframe) in [(9.0, 0.0), (19.5, 10), (10.1, 10), (31, 30), (25, 20), (0, 0)] {
+            try demuxer.seek(to: target)
+            let packets = try readAll(demuxer)
+            let pictures = packets.filter { $0.streamIndex == video }
+            let first = try XCTUnwrap(pictures.first)
+            XCTAssertTrue(first.isKeyframe, "seek to \(target)")
+            XCTAssertEqual(first.time, keyframe, accuracy: 0.2, "seek to \(target)")
+            XCTAssertEqual(Double(pictures.count), (32 - keyframe) * 25, accuracy: 6, "none lost or repeated from \(target)")
+            let sound = packets.filter { $0.streamIndex != video }.map(\.time)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(sound.first), target + 0.1, "sound from \(target)")
+            XCTAssertEqual(sound, sound.sorted(), "in order")
+        }
+    }
+
     func testSeekLandsOnKeyframeBeforeTarget() throws {
         let demuxer = try openDemuxer(try Fixtures.url("h264_aac.mp4"))
         for target in [1.5, 4.2, 0.3, 3.0] {

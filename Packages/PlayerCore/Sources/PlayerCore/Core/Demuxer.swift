@@ -10,6 +10,8 @@ final class Demuxer {
     /// Added to every timestamp so positions match the item timeline.
     private(set) var timelineOffset: Double = 0
     private(set) var tracks: [MediaTrack] = []
+    /// Packets a seek already read, next one last (`startAtKeyframe`).
+    private var held: [Packet] = []
 
     init(url: URL, factory: ByteSourceFactory) {
         self.url = url
@@ -77,7 +79,7 @@ final class Demuxer {
         context = ctx
         if let target = seekBeforeProbe, target > 0.5 {
             let seekStart = Date()
-            try? seek(to: target)
+            try? seekByTime(to: target)
             PlayerLog.engine(String(format: "Pre-probe seek to %.1f s in %.2f s", target,
                                     Date().timeIntervalSince(seekStart)))
         }
@@ -92,6 +94,7 @@ final class Demuxer {
 
     func close() {
         guard let ctx = context else { return }
+        held.removeAll()
         io.interrupt.set(true)
         let pb = ctx.pointee.pb
         var maybe: UnsafeMutablePointer<AVFormatContext>? = ctx
@@ -157,6 +160,12 @@ final class Demuxer {
 
     /// Reads the next packet. Returns nil at end of stream; throws on error or interruption.
     func readPacket() throws -> Packet? {
+        guard context != nil else { return nil }
+        if let packet = held.popLast() { return packet }
+        return try readFromInput()
+    }
+
+    private func readFromInput() throws -> Packet? {
         guard let ctx = context else { return nil }
         guard let packet = av_packet_alloc() else { throw FFmpegError(cff_averror_eio(), "packet alloc") }
         let result = av_read_frame(ctx, packet)
@@ -178,7 +187,64 @@ final class Demuxer {
     /// packet timestamps, so `timelineOffset` must not be applied to the target. When the packets
     /// are stamped later than the playlist says (Jellyfin's are, by 10 s) the whole segment is
     /// returned, including the part before the target; the engine hides that lead-in.
+    ///
+    /// MPEG-TS has no index, and FFmpeg seeks it by timestamp alone: it lands on any frame, and the
+    /// picture then stood still until the next keyframe, up to 10 s in a server's copy (its
+    /// encoder's default is 250 frames). `startAtKeyframe` goes back to the one before.
     func seek(to time: Double) throws {
+        try seekByTime(to: time)
+        if formatName == "mpegts", let video = bestStream(AVMEDIA_TYPE_VIDEO) {
+            try startAtKeyframe(before: time, video: video)
+        }
+    }
+
+    /// Reads from a little before `time`, further back each try, for the last keyframe at or
+    /// before it. What follows that keyframe is held for `readPacket`, so nothing is read twice.
+    /// With none found (a damaged file), reading starts at `time` as FFmpeg left it.
+    private func startAtKeyframe(before time: Double, video: Int) throws {
+        for back in [3.0, 12, 30, 60] {
+            let from = max(0, time - back)
+            if from == 0 {
+                try seekToFirstByte()
+            } else {
+                try seekByTime(to: from)
+            }
+            var kept: [Packet] = [], found = false, damaged = 0
+            while true {
+                let packet: Packet?
+                do { packet = try readFromInput() } catch let error as FFmpegError
+                    where error.code == cff_averror_invaliddata() && damaged < 200 {
+                    damaged += 1
+                    continue
+                }
+                guard let packet else { break }
+                if packet.streamIndex == video, packet.isKeyframe, packet.hasTimestamp, packet.time <= time + 0.001 {
+                    // Sound for `time` onwards can sit before its picture in the file: keep that.
+                    kept.removeAll { $0.streamIndex == video || $0.time < time }
+                    found = true
+                }
+                if found || (packet.streamIndex != video && packet.time >= time) { kept.append(packet) }
+                if packet.streamIndex == video, (packet.dts ?? packet.time) > time { break }
+            }
+            if found {
+                held = kept.reversed()
+                return
+            }
+            // Before the first keyframe (the picture can start just after the sound): the start.
+            if from == 0 { return try seekToFirstByte() }
+        }
+        try seekByTime(to: time)
+    }
+
+    /// By time, FFmpeg misses the very first frame.
+    private func seekToFirstByte() throws {
+        held.removeAll()
+        guard let ctx = context else { return }
+        try check(av_seek_frame(ctx, -1, 0, AVSEEK_FLAG_BYTE), "seek to the start")
+    }
+
+    private func seekByTime(to time: Double) throws {
+        held.removeAll()
         guard let ctx = context else { return }
         let streamTime = isSegmented ? time : time - timelineOffset
         let target = Int64(max(0, streamTime) * Double(AV_TIME_BASE))

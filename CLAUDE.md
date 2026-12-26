@@ -125,6 +125,11 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
   flushes the queues, then sets `pendingSeek`; the reader clears the interrupt when it takes the
   seek. The other order let a late interrupt outlast the seek, so every read failed and playback
   sat in buffering with empty queues (`testSeekAccuracy`, about 2 runs in 5 on the simulator).
+- **An MPEG-TS file has no index, so FFmpeg seeks it to any frame, not a keyframe.** A server's
+  copy (every iPhone download that isn't the original) has a keyframe only every 250 frames: the
+  sound and clock went on while the picture stood still for up to 10 s. `Demuxer.startAtKeyframe`
+  reads back to the keyframe before the target and holds what follows it for `readPacket`. The
+  clock looks right either way, so check the packets (`longgop.ts`) or the picture, not the clock.
 - **Skip packets without timestamps** (`packet.hasTimestamp`) before making sample buffers.
 - **Never read a displayed pixel buffer as rows.** `displayedPixelBuffer()` hands back VideoToolbox's
   lossless-compressed layout (`&8v0`) on Apple Silicon; its memory is smaller than rows × stride and
