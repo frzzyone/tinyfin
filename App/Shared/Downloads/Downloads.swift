@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import JellyfinKit
 import Observation
 import PlayerCore
@@ -88,6 +89,8 @@ final class Downloads {
     @ObservationIgnored private var subtitlesAsked: Set<String> = []
     /// Titles whose scrub previews are all here, or that have none.
     @ObservationIgnored private var previewsSettled: Set<String> = []
+    /// The pass fetching them, if one is under way (internal for tests).
+    @ObservationIgnored private(set) var previewsTask: Task<Void, Never>?
     @ObservationIgnored private var lastProgressRefresh: Date?
     /// Counts sign-outs, so work started before one doesn't write after it.
     @ObservationIgnored private var accountGeneration = 0
@@ -144,6 +147,7 @@ final class Downloads {
             if record.isCopy && records.contains(where: { $0.isCopy && ($0.status == .downloading || beginning.contains($0.id)) }) { continue }
             await begin(record, server: server, transfer: transfer)
         }
+        startPreviews()
     }
 
     private func begin(_ queued: DownloadRecord, server: DownloadServer, transfer: DownloadTransfer, resumeData: Data? = nil) async {
@@ -183,7 +187,6 @@ final class Downloads {
             beginning.remove(record.id)
             done = true
             await fetchExtras(record, subtitles: subtitles, server: server)
-            await fetchPreviews(record.id, server: server)
         } catch where Self.isOffline(error) {
             // The connection dropped before the transfer began (common on cellular), or iOS ended
             // the background time: stay queued, and the next sync or launch begins it again. Only a
@@ -323,16 +326,25 @@ final class Downloads {
         }
     }
 
+    private enum Fetched { case saved, refused, unreachable, gone }
+
     @discardableResult
     private func fetch(_ url: URL, to name: String, of id: String, server: DownloadServer) async -> Bool {
+        await fetchFile(url, to: name, of: id, server: server) == .saved
+    }
+
+    /// `gone`: the download was deleted meanwhile.
+    private func fetchFile(_ url: URL, to name: String, of id: String, server: DownloadServer,
+                           accept: (Data) -> Bool = { _ in true }) async -> Fetched {
         var request = server.request(url)
         request.timeoutInterval = 15
         request.allowsCellularAccess = false   // like the downloads; a remux's picture tracks are hundreds of MB
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, record(id) != nil else { return false }
-        guard (try? data.write(to: store.file(id, name), options: .atomic)) != nil else { return false }
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return .unreachable }
+        guard record(id) != nil else { return .gone }
+        guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, accept(data) else { return .refused }
+        guard (try? data.write(to: store.file(id, name), options: .atomic)) != nil else { return .refused }
         if name == LocalPlaybackService.posterFile { postersArrived += 1 }
-        return true
+        return .saved
     }
 
     /// Posters that didn't come with their download (the app was suspended, the server was slow
@@ -343,33 +355,66 @@ final class Downloads {
         }
     }
 
-    /// Scrub previews that didn't come with their download, or were never asked for (downloads from
-    /// before they were saved). A title is asked about once until the app starts again, unless the
-    /// server couldn't be reached.
-    private func fetchMissingPreviews(_ server: DownloadServer) async {
-        for record in records where record.isDone && !previewsSettled.contains(record.id) {
-            if record.item.trickplay(for: record.source?.id) == nil {
-                // Made since, or the record is older than the pictures: the server knows.
-                guard let full = try? await server.item(id: record.id), var current = self.record(record.id) else { continue }
-                guard full.trickplay(for: current.source?.id) != nil else { previewsSettled.insert(record.id); continue }
-                current.item.trickplay = full.trickplay
-                save(current)
-            }
-            await fetchPreviews(record.id, server: server)
+    /// Fetches the scrub previews still missing, one pass at a time and beside everything else: a
+    /// film's sheets are megabytes, and neither the next download nor a sync waits for them.
+    private func startPreviews() {
+        guard previewsTask == nil, let server = server() else { return }
+        previewsTask = Task {
+            await fetchMissingPreviews(server)
+            previewsTask = nil
         }
     }
 
-    /// Saves the sheets of a title's scrub previews that aren't here yet (about 1 MB for each 16
-    /// minutes of film). Stops at the first that doesn't come; the next sync goes on from there.
-    private func fetchPreviews(_ id: String, server: DownloadServer) async {
-        guard let record = record(id), let info = record.item.trickplay(for: record.source?.id) else { return }
+    /// The previews of every title downloading or here, also ones from before they were saved. The
+    /// pass ends when the server can't be reached; a title it refuses, or has no pictures for, is
+    /// left until the app starts again.
+    private func fetchMissingPreviews(_ server: DownloadServer) async {
+        var seen: Set<String> = []
+        while !Task.isCancelled, let record = records.first(where: {
+            ($0.isDone || $0.status == .downloading) && !previewsSettled.contains($0.id) && !seen.contains($0.id)
+        }) {
+            let id = record.id
+            seen.insert(id)
+            if record.item.trickplay(for: record.source?.id) == nil {
+                guard record.isDone else { continue }   // its record is still being written
+                // Made since, or the record is older than the pictures: the server knows.
+                let full: BaseItem
+                do { full = try await server.item(id: id) } catch {
+                    if Self.isOffline(error) { return }
+                    previewsSettled.insert(id)
+                    continue
+                }
+                guard var current = self.record(id) else { continue }
+                guard full.trickplay(for: current.source?.id) != nil else { previewsSettled.insert(id); continue }
+                current.item.trickplay = full.trickplay
+                save(current)
+            }
+            guard await fetchPreviews(id, server: server) else { return }
+        }
+    }
+
+    /// Saves a title's sheets that aren't here yet (about 1 MB for each 16 minutes of film). False
+    /// when the server couldn't be reached; the next pass goes on from there.
+    private func fetchPreviews(_ id: String, server: DownloadServer) async -> Bool {
+        guard let record = record(id), let info = record.item.trickplay(for: record.source?.id) else { return true }
         for index in 0..<info.sheetCount {
             let name = LocalPlaybackService.previewFile(width: info.width, index: index)
             if FileManager.default.fileExists(atPath: store.file(id, name).path) { continue }
             let url = server.previewURL(itemId: id, mediaSourceId: record.source?.id ?? id, width: info.width, index: index)
-            guard await fetch(url, to: name, of: id, server: server) else { return }
+            switch await fetchFile(url, to: name, of: id, server: server, accept: Self.isImage) {
+            case .saved: continue
+            case .refused: previewsSettled.insert(id); return true
+            case .unreachable: return false
+            case .gone: return true
+            }
         }
-        previewsSettled.insert(id)
+        if self.record(id) != nil { previewsSettled.insert(id) }
+        return true
+    }
+
+    /// Not a login page from a hotel's Wi-Fi, which would be kept in the picture's place.
+    static func isImage(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
     }
 
     /// Downloads not finished yet that were marked watched (or watched elsewhere) since they
@@ -596,6 +641,9 @@ final class Downloads {
         }
         accountGeneration += 1
         lastProgressRefresh = nil
+        previewsTask?.cancel()
+        previewsSettled = []
+        subtitlesAsked = []
         store.deleteAll()
         queue = ProgressQueue(url: store.root.appendingPathComponent("progress.json"))
         records = []
@@ -662,7 +710,7 @@ final class Downloads {
               let resume = try? await server.resumeItems(limit: 12) else {
             await startNext()
             await tellTheMac(sent, server: server)
-            await fetchMissingPreviews(server)
+            startPreviews()
             await fetchMissingSubtitles(server)
             return
         }
@@ -684,7 +732,7 @@ final class Downloads {
         for item in plan.download { await download(item, kind: .forYou) }
         await startNext()
         await tellTheMac(sent, server: server)
-        await fetchMissingPreviews(server)
+        startPreviews()
         await fetchMissingSubtitles(server)
     }
 

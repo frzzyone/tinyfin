@@ -401,8 +401,11 @@ final class DownloadsTests: XCTestCase {
             return files.appendingPathComponent("sub\(streamIndex).\(picture ? "sup" : "srt")")
         }
         var previewAsks: [Int] = []
+        /// Where the sheets are instead of `files` (`SheetHost`).
+        var previewHost: URL?
         func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL {
             previewAsks.append(index)
+            if let previewHost { return previewHost.appendingPathComponent("\(index).jpg") }
             return files.appendingPathComponent("sheet-\(mediaSourceId)-\(width)-\(index).jpg")
         }
         func posterURL(for item: BaseItem) -> URL? { files.appendingPathComponent("poster-\(item.id).jpg") }
@@ -514,13 +517,17 @@ final class DownloadsTests: XCTestCase {
         for index in 0..<3 { try sheet.write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
         let downloads = makeDownloads()
         await downloads.download(item)
+        await downloads.previewsTask?.value
         XCTAssertEqual(server.previewAsks, [0, 1, 2, 3], "stops at the first that doesn't come")
         try await finish(downloads, "small")
+        await downloads.previewsTask?.value
         for index in 3..<5 { try sheet.write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
         server.previewAsks = []
         await downloads.sync()
+        await downloads.previewsTask?.value
         XCTAssertEqual(server.previewAsks, [3, 4])
         await downloads.sync()
+        await downloads.previewsTask?.value
         XCTAssertEqual(server.previewAsks, [3, 4], "all here")
 
         let service = try XCTUnwrap(downloads.playbackService(for: item))
@@ -529,6 +536,58 @@ final class DownloadsTests: XCTestCase {
         _ = previews.image(at: 195)
         let shown = await eventually { previews.image(at: 195) != nil }
         XCTAssertTrue(shown, "the last sheet, from the phone")
+    }
+
+    /// Answers a sheet by its number: 0 a picture, 1 a login page with status 200, 2 a 404; from 3 on
+    /// no connection.
+    final class SheetHost: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "sheets.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            let index = Int(request.url!.deletingPathExtension().lastPathComponent)!
+            guard index < 3 else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
+            let body = index == 0 ? try! trickplaySheetFixture() : Data("<html>Sign in to the hotel Wi-Fi</html>".utf8)
+            let response = HTTPURLResponse(url: request.url!, statusCode: index == 2 ? 404 : 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    /// Neither a web page nor a refusal is kept as a picture or asked for at every sync; a server out
+    /// of reach ends the pass instead of costing every title a timeout.
+    func testWhatIsNotAPictureIsNotKept() async throws {
+        URLProtocol.registerClass(SheetHost.self)
+        defer { URLProtocol.unregisterClass(SheetHost.self) }
+        let downloads = makeDownloads()
+        func add(_ id: String, skipping here: Range<Int>) async throws {
+            var item = film(id, bitrate: 5_000_000)
+            item.trickplay = ["src": ["4": smallTrickplay]]
+            server.items[id] = item
+            server.streams[id] = stream(item, copy: false)
+            server.previewHost = nil
+            await downloads.download(item)
+            await downloads.previewsTask?.value
+            for index in here { try Data("here".utf8).write(to: downloads.store.file(id, LocalPlaybackService.previewFile(width: 4, index: index))) }
+            server.previewHost = URL(string: "https://sheets.test")
+            server.previewAsks = []
+        }
+        func have(_ id: String, _ index: Int) -> Bool {
+            FileManager.default.fileExists(atPath: downloads.store.file(id, LocalPlaybackService.previewFile(width: 4, index: index)).path)
+        }
+        for (id, here, asked) in [("page", 0..<0, [0, 1]), ("gone", 0..<2, [2])] {
+            try await add(id, skipping: here)
+            for _ in 0..<2 { await downloads.startNext(); await downloads.previewsTask?.value }
+            XCTAssertEqual(server.previewAsks, asked, "\(id): once")
+            XCTAssertFalse(have(id, asked.last!), id)
+        }
+        XCTAssertTrue(have("page", 0))
+        try await add("far", skipping: 0..<3)
+        try await add("far2", skipping: 0..<3)
+        await downloads.startNext()
+        await downloads.previewsTask?.value
+        XCTAssertEqual(server.previewAsks, [3], "the second title isn't tried")
     }
 
     /// Films already on the phone, saved before the server had made the pictures or the app kept them.
@@ -543,9 +602,13 @@ final class DownloadsTests: XCTestCase {
         made.trickplay = ["src": ["4": smallTrickplay]]
         server.items["small"] = made
         for index in 0..<5 { try trickplaySheetFixture().write(to: root.appendingPathComponent("sheet-src-4-\(index).jpg")) }
-        await downloads.sync()
+        await downloads.previewsTask?.value
+        // Asked once a launch: this is the next one.
+        let relaunched = makeDownloads()
+        await relaunched.sync()
+        await relaunched.previewsTask?.value
         XCTAssertEqual(server.previewAsks, [0, 1, 2, 3, 4])
-        XCTAssertEqual(downloads.record("small")?.item.trickplay, made.trickplay)
+        XCTAssertEqual(relaunched.record("small")?.item.trickplay, made.trickplay)
         XCTAssertEqual(DownloadStore(root: root.appendingPathComponent("store")).record(id: "small")?.item.trickplay, made.trickplay, "kept for the next launch")
     }
 
