@@ -87,17 +87,17 @@ final class DemuxerTests: XCTestCase {
         let demuxer = try openDemuxer(url)
         demuxer.setTimelineOffset(-info.start)
         let video = try XCTUnwrap(demuxer.tracks.first { $0.kind == .video }).id
-        for (target, keyframe) in [(9.0, 0.0), (19.5, 10), (10.1, 10), (31, 30), (25, 20), (0, 0)] {
+        for (target, keyframe) in [(11.0, 0.0), (23.5, 12), (12.2, 12), (35, 24), (14, 12), (0, 0), (50, 24)] {
             try demuxer.seek(to: target)
             let packets = try readAll(demuxer)
             let pictures = packets.filter { $0.streamIndex == video }
             let first = try XCTUnwrap(pictures.first)
             XCTAssertTrue(first.isKeyframe, "seek to \(target)")
             XCTAssertEqual(first.time, keyframe, accuracy: 0.2, "seek to \(target)")
-            XCTAssertEqual(Double(pictures.count), (32 - keyframe) * 25, accuracy: 6, "none lost or repeated from \(target)")
+            XCTAssertEqual(Double(pictures.count), (36 - keyframe) * 25, accuracy: 1, "none lost or repeated from \(target)")
             let sound = packets.filter { $0.streamIndex != video }.map(\.time)
-            XCTAssertLessThanOrEqual(try XCTUnwrap(sound.first), target + 0.1, "sound from \(target)")
-            XCTAssertEqual(sound, sound.sorted(), "in order")
+            XCTAssertLessThanOrEqual(try XCTUnwrap(sound.first), min(target, 36) + 0.1, "sound from \(target)")
+            XCTAssertTrue(zip(sound, sound.dropFirst()).allSatisfy { $1 - $0 > 0.01 && $1 - $0 < 0.03 }, "each once, in order")
         }
     }
 

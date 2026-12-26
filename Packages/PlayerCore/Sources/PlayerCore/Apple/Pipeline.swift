@@ -220,7 +220,7 @@ final class Pipeline: @unchecked Sendable {
                     audioMode = mode
                     PlayerLog.engine("Audio: track \(newAudio)")
                 }
-                reposition(to: target)
+                autoreleasepool { reposition(to: target) }   // FFmpeg reads the file to seek it
                 videoQueue.flush()
                 audioQueue.flush()
                 if case .decode(let decoder) = audioMode { decoder.flush() }
@@ -251,14 +251,15 @@ final class Pipeline: @unchecked Sendable {
                 consecutiveErrors = 0
                 if let expected = timelineCheck {
                     timelineCheck = nil
-                    let drift = expected - packet.time
+                    let drift = expected - max(packet.time, demuxer.heldUntil ?? packet.time)
                     if demuxer.isSegmented {
                         if drift < -1 || drift > 30 {
                             PlayerLog.engine(String(format: "Segment starts at %.1f s for a seek to %.1f s:"
                                                     + " timelineOffset %.1f s looks wrong for this server",
                                                     packet.time, expected, demuxer.timelineOffset))
                         }
-                    } else if abs(drift) > 10 {
+                    } else if drift < -10 || drift > 20 {
+                        // (20: a keyframe can be over 10 s before the target; encoders default to 250 frames.)
                         // The stream's own timeline starts at 0 (or elsewhere); shift it so
                         // positions match the item, then start again from the target.
                         PlayerLog.engine(String(format: "Timeline starts at %.1f s, expected %.1f s: shifting %+.1f s",
@@ -266,7 +267,7 @@ final class Pipeline: @unchecked Sendable {
                         demuxer.setTimelineOffset(demuxer.timelineOffset + drift)
                         videoQueue.flush()
                         audioQueue.flush()
-                        reposition(to: expected)
+                        autoreleasepool { reposition(to: expected) }
                         continue
                     }
                 }

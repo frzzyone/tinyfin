@@ -1,6 +1,11 @@
 import CFFmpeg
 import Foundation
 
+#if !canImport(ObjectiveC)
+/// Linux has no autorelease pool; its Data is freed when it goes out of scope.
+private func autoreleasepool<T>(invoking body: () throws -> T) rethrows -> T { try body() }
+#endif
+
 /// Opens a container through `MediaIO` and reads packets.
 /// Not thread-safe except `interrupt()`, which may be called from any thread.
 final class Demuxer {
@@ -113,6 +118,9 @@ final class Demuxer {
     func clearInterrupt() {
         io.clearFailure()
         io.interrupt.set(false)
+        // FFmpeg keeps a read's error for good and gives it again instead of the end of the file:
+        // after an interrupted read the film never ended.
+        context?.pointee.pb?.pointee.error = 0
     }
 
     func setTimelineOffset(_ offset: Double) { timelineOffset = offset }
@@ -192,11 +200,16 @@ final class Demuxer {
     /// picture then stood still until the next keyframe, up to 10 s in a server's copy (its
     /// encoder's default is 250 frames). `startAtKeyframe` goes back to the one before.
     func seek(to time: Double) throws {
-        try seekByTime(to: time)
         if formatName == "mpegts", let video = bestStream(AVMEDIA_TYPE_VIDEO) {
             try startAtKeyframe(before: time, video: video)
+        } else {
+            try seekByTime(to: time)
         }
     }
+
+    /// Where the last seek landed when it read on from the keyframe before: the newest packet held.
+    /// Tells a keyframe far before the target from a timeline that is off.
+    var heldUntil: Double? { held.first?.time }
 
     /// Reads from a little before `time`, further back each try, for the last keyframe at or
     /// before it. What follows that keyframe is held for `readPacket`, so nothing is read twice.
@@ -212,7 +225,8 @@ final class Demuxer {
             var kept: [Packet] = [], found = false, damaged = 0
             while true {
                 let packet: Packet?
-                do { packet = try readFromInput() } catch let error as FFmpegError
+                // The pool: see `Pipeline.readLoop`. Without it every seek kept what it read.
+                do { packet = try autoreleasepool(invoking: { try readFromInput() }) } catch let error as FFmpegError
                     where error.code == cff_averror_invaliddata() && damaged < 200 {
                     damaged += 1
                     continue

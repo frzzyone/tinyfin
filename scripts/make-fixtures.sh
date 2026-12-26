@@ -112,10 +112,10 @@ PY
 # Annex B H.264 in MPEG-TS.
 "${FF[@]}" "${VIDEO[@]}" "${STEREO[@]}" "${H264[@]}" -c:a aac -shortest annexb.ts
 
-# A server's copy as the iPhone downloads it: MPEG-TS with a keyframe only every 10 s (250 frames,
-# the encoder's default), its clock starting late.
-"${FF[@]}" -f lavfi -i "testsrc2=size=320x180:rate=25:duration=32" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=32" \
-  -c:v libx264 -preset ultrafast -g 250 -keyint_min 250 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -c:a aac -shortest longgop.ts
+# A server's copy as the iPhone downloads it: MPEG-TS with keyframes far apart (12 s; an
+# encoder's default is 250 frames, about 10 s), its clock starting late.
+"${FF[@]}" -f lavfi -i "testsrc2=size=320x180:rate=25:duration=36" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=36" \
+  -c:v libx264 -preset ultrafast -g 300 -keyint_min 300 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -c:a aac -shortest longgop.ts
 
 # HLS with MPEG-TS segments (what our transcoding profile asks Jellyfin for; FFmpeg 7.1 cannot
 # seek HLS with fMP4 segments). -max_delay 0 keeps the packet timestamps equal to item time.

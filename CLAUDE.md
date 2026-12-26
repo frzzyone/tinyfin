@@ -130,6 +130,10 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
   sound and clock went on while the picture stood still for up to 10 s. `Demuxer.startAtKeyframe`
   reads back to the keyframe before the target and holds what follows it for `readPacket`. The
   clock looks right either way, so check the packets (`longgop.ts`) or the picture, not the clock.
+- **FFmpeg remembers a read error in `pb.error` and returns it instead of the end of the file.** Two
+  quick skips interrupt a read, and the film then never ended (any container). `clearInterrupt`
+  resets it. Everything on the reader thread that reads the file, seeks included, needs an
+  autorelease pool: 150 seeks kept 435 MB.
 - **Skip packets without timestamps** (`packet.hasTimestamp`) before making sample buffers.
 - **Never read a displayed pixel buffer as rows.** `displayedPixelBuffer()` hands back VideoToolbox's
   lossless-compressed layout (`&8v0`) on Apple Silicon; its memory is smaller than rows × stride and

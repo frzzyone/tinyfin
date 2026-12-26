@@ -233,6 +233,65 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    /// A skip that lands while the reader is reading interrupts it; FFmpeg remembers that error and
+    /// gave it instead of the end of the file, so the film never ended.
+    func testQuickSkipsNearTheEndStillReachIt() async throws {
+        for name in ["longgop.ts", "h264_aac.mp4"] {
+            let url = try Fixtures.url(name)
+            let info = try MediaFileInfo.read(url)
+            let engine = engine()
+            defer { engine.stop() }
+            try await engine.prepare(source: MediaSource(url: url, timelineOffset: -info.start), startAt: 0)
+            let end = try XCTUnwrap(engine.duration)
+            engine.play()
+            for _ in 0..<15 {
+                async let one: Void = engine.seek(to: 1)
+                async let two: Void = engine.seek(to: end - 1.5)
+                _ = await (one, two)
+            }
+            await engine.seek(to: end - 1.5)
+            let ended = await waitFor(8) { engine.state == .ended }
+            XCTAssertTrue(ended, "\(name) never ended: \(engine.debugSummary)")
+        }
+    }
+
+    /// Each seek reads several MB back to the keyframe: they must not pile up until the player closes.
+    func testSeeksInMPEGTSDoNotPileUpMemory() async throws {
+        let url = try Fixtures.url("longgop.ts")
+        let engine = engine()
+        defer { engine.stop() }
+        try await engine.prepare(source: MediaSource(url: url, timelineOffset: -(try MediaFileInfo.read(url).start)), startAt: 0)
+        for _ in 0..<20 { await engine.seek(to: 28) }
+        let before = Self.footprint()
+        for i in 0..<150 { await engine.seek(to: i % 2 == 0 ? 28 : 20) }
+        let grown = (Self.footprint() - before) / 1_000_000
+        XCTAssertLessThan(grown, 60, "MB kept after 150 seeks")
+    }
+
+    /// Opened at a target whose keyframe is over 10 s before it: that is no reason to think the
+    /// stream's clock is off and move it (the picture then ran 10 s from the subtitles).
+    func testAFarKeyframeDoesNotMoveTheTimeline() async throws {
+        let server = try TestHTTPServer()
+        let start = try MediaFileInfo.read(try Fixtures.url("longgop.ts")).start
+        let pipeline = Pipeline(source: MediaSource(url: server.url("longgop.ts"), headers: TestHTTPServer.authHeaders,
+                                                    timelineOffset: -start), allowDolbyVision: false)
+        defer { pipeline.stop() }
+        try pipeline.open(startAt: 23.5)
+        pipeline.start()
+        let queued = await waitFor(5) { pipeline.videoQueue.duration > 2 }
+        XCTAssertTrue(queued)
+        XCTAssertEqual(try XCTUnwrap(pipeline.videoQueue.peek()).time, 12, accuracy: 0.2)
+    }
+
+    private static func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return Int(info.phys_footprint)
+    }
+
     func testPlaysToEndAndReportsEnded() async throws {
         let engine = engine()
         defer { engine.stop() }
