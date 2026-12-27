@@ -2,19 +2,18 @@
 
 ![Tinyfin: a tiny, native Jellyfin client for macOS, iOS and Apple TV](docs/images/intro.jpg)
 
-A tiny, native Jellyfin client for macOS, iOS and Apple TV, with an Infuse-style playback engine and
-seamless quality switching.
+Tinyfin is a small, free app for watching the films and shows on your own
+[Jellyfin](https://jellyfin.org) server, on a Mac, an iPhone or an Apple TV.
 
-- **Plays files as they are.** FFmpeg reads the container (MKV, MP4, MOV, TS, WebM); video is decoded in
-  hardware, and audio goes to the system audio renderer. Most files play without the server converting
-  anything.
-- **Direct play or server transcoding, seamless switching.** Pick "Original" or a bitrate/resolution
-  preset at any time. The current stream keeps playing while the new one loads, then it is spliced in
-  at a keyframe: no spinner, no restart.
-- **Native output.** HDR10/HLG on EDR displays, Dolby Vision Profiles 5 and 8, Dolby Atmos (E-AC-3) passed
-  through, lossless audio decoded in the app, picture subtitles, Picture in Picture, Now Playing and
-  media keys.
-- **Tiny and quiet.** No settings screen, no accounts, no tracking: it talks only to your server.
+- **Plays files as they are.** MKV, MP4, MOV, TS and WebM play straight from your server, so most
+  files need no converting.
+- **Changes quality without stopping.** On a slow connection, pick a lower quality: the film keeps
+  playing while the new version loads, then switches over.
+- **Good picture and sound.** HDR10, HLG and Dolby Vision (profiles 5 and 8), Dolby Atmos (from Dolby
+  Digital Plus tracks), and DTS and TrueHD without the server's help.
+- **Watch offline on iPhone.** Download films and episodes; the next episodes of what you're watching
+  are kept ready for you on Wi-Fi.
+- **Tiny and quiet.** No settings screen, no Tinyfin account, no tracking.
 
 | | |
 |---|---|
@@ -23,31 +22,47 @@ seamless quality switching.
 
 Tinyfin is an independent app, not an official Jellyfin product.
 
-## Download
+## What you need
 
-- **Mac:** the notarised `Tinyfin-<version>.dmg` from
-  [Releases](https://github.com/frzzyone/tinyfin/releases). Open it and drag Tinyfin to
-  Applications. There are no automatic updates; new versions appear on that page.
-- **iPhone and Apple TV:** [Tinyfin Player on the App Store](https://apps.apple.com/app/id6822798528), free.
+- A Jellyfin server, version 10.9 or later, that you can sign in to. Tinyfin has no films or shows
+  of its own.
+- One of: a Mac with macOS 14 Sonoma or later (Apple silicon or Intel), an iPhone with iOS 17 or
+  later, or an Apple TV 4K with tvOS 17 or later.
+
+## Get Tinyfin
+
+The current release is 1.5.0, and it's free.
+
+- **iPhone and Apple TV:** [Tinyfin Player on the App Store](https://apps.apple.com/app/id6822798528).
+- **Mac:** download `Tinyfin-<version>.dmg` from
+  [Releases](https://github.com/frzzyone/tinyfin/releases/latest), open it and drag Tinyfin to
+  Applications. It is notarised by Apple. It isn't on the Mac App Store and doesn't update itself;
+  new versions appear on that page.
+
+## Good to know
+
+- There is no iPad version.
+- Downloads are on iPhone only, over Wi-Fi only.
+- Video in formats Tinyfin doesn't decode (VC-1, MPEG-2 or VP9, for example) is converted by your
+  server, so it needs to be able to do that.
+- Styled subtitles (SSA/ASS) are shown as plain text.
+
+**Coming in 1.5.1**, already in this repository but not in the released apps: preview pictures while
+you scrub, Download to phone for a whole series on the Mac, and In the car. They are marked *(1.5.1)*
+below.
 
 ## Privacy
 
-Tinyfin collects nothing. It talks only to the Jellyfin server you sign in to: no analytics, no
-crash reporting, no accounts or servers of ours. Your sign-in token stays in the device's Keychain
-and is not synced through iCloud; preferences stay on the device. What your Jellyfin server records
-(what you watched, how far) is up to that server and its administrator. The full policy is in
-[docs/privacy.md](docs/privacy.md).
+Tinyfin collects nothing. It talks only to the Jellyfin server you sign in to (and, from 1.5.1, to a
+car box you pair with it on your own network): no analytics, no crash reporting, no accounts or
+servers of ours. Your sign-in token stays in the device's Keychain and is not synced through iCloud;
+preferences stay on the device. What your Jellyfin server records (what you watched, how far) is up to
+that server and its administrator. The full policy is in [docs/privacy.md](docs/privacy.md).
 
-The behaviour is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
-[`openspec/specs`](openspec/specs) (built as the changes archived in [`openspec/changes/archive`](openspec/changes/archive)).
+# Details and development
 
-## Requirements
-
-- macOS 14 Sonoma or later; iPhone with iOS 17 or later; Apple TV 4K with tvOS 17 or later
-- Xcode 15 or later (CI uses Xcode 16)
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) and, for tests, the `ffmpeg` command-line tool:
-  `brew install xcodegen ffmpeg`
-- A Jellyfin server, version 10.9 or later
+To build it you need Xcode 15 or later (CI uses Xcode 16) and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen); the tests also need the `ffmpeg` command-line tool.
 
 ## Build and run
 
@@ -55,7 +70,7 @@ First time only:
 
 ```sh
 brew install xcodegen ffmpeg   # XcodeGen makes the project; ffmpeg generates test fixtures
-scripts/build-ffmpeg.sh        # builds Vendor/FFmpeg (LGPL, ~5 min the first time, then cached)
+scripts/build-ffmpeg.sh        # builds Vendor/FFmpeg (LGPL, about 10 min the first time, then cached)
 ```
 
 Then, from Xcode:
@@ -113,15 +128,15 @@ are watching and three Continue watching films ready by itself, up to 30 GB. Whe
 can't be reached (no connection, or a server only reachable at home), the iPhone browses what it
 last loaded: Home leads with the downloads you're in the middle of and the next downloaded
 episodes, other titles are dimmed as Not downloaded, and Search finds titles by name; it goes back
-to normal by itself once the server answers. Signing out deletes the downloads and the saved pages. Downloads keep the server's preview
+to normal by itself once the server answers. Signing out deletes the downloads and the saved pages. *(1.5.1)* Downloads keep the server's preview
 pictures, so scrubbing one shows where you are with no connection. On the Mac, Download to
 phone in a title's quick look queues it on your server; the phone downloads it the next time it
 syncs (when you open it, or in the background when iOS allows). Titles already on the phone show
-On phone instead. On a series' page (or its quick look), Download to phone queues the next
+On phone instead (1.5.0 says iPhone in both places). *(1.5.1)* On a series' page (or its quick look), Download to phone queues the next
 three episodes you haven't watched (one in progress first; specials left out), or the first three
 again once you've watched them all.
 
-**In the car**: if your car has an Android media box running Tinyfin Car on the same Wi-Fi as your
+**In the car** *(1.5.1)*: if your car has an Android media box running Tinyfin Car on the same Wi-Fi as your
 iPhone (the car's CarPlay Wi-Fi, your iPhone's hotspot, or home), pair it once with the code on the car screen (Downloads shows the box when it finds it). From then
 on the car holds what your downloads hold: Tinyfin sends each download as it is, with its
 subtitles and poster, when you open the app or from a Sync to Car shortcut (for example, run
@@ -194,9 +209,9 @@ details (the quick look on the Mac, inside the same sheet on the iPhone, its pag
 clicking a still plays it straight away, and on Apple TV so does Play/Pause on the remote.
 
 In the Mac player: click to pause, double-click for full screen, swipe sideways with two fingers on a
-trackpad to scrub. While you scrub, on any device, a still of where you're heading shows above the bar,
+trackpad to scrub. *(1.5.1)* While you scrub, on any device, a still of where you're heading shows above the bar,
 when your server has trickplay pictures for the title (Jellyfin 10.9 and later, a setting on each
-library; not for downloads). Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,
+library). Keys: Space play/pause, ← → −10 s / +30 s, ↑ ↓ volume, F full screen, M mute,
 S next subtitle (then off), 0–9 jump to that tenth of the film, Page Up/Down previous/next chapter,
 Tab a menu of the control bar's options. The control bar also has Audio (when there are several
 tracks), Chapters (when the server lists them) and the speed (0.75×–2×). In the browser, Page Up/Down
@@ -234,7 +249,7 @@ The player shows how the stream is delivered:
 Played locally, without server conversion:
 
 - **Containers:** MKV, WebM, MP4, M4V, MOV, MPEG-TS
-- **Video:** H.264, HEVC (8- and 10-bit), AV1 on Macs with an AV1 hardware decoder
+- **Video:** H.264, HEVC (8- and 10-bit), AV1 on devices with an AV1 hardware decoder
 - **Audio:** AAC, MP3, AC-3, E-AC-3 (incl. Atmos), FLAC, ALAC, Opus, Vorbis, DTS, DTS-HD, TrueHD, PCM
 - **Subtitles:** SRT, WebVTT, MP4 timed text, SSA/ASS (shown as plain text); embedded or external.
   Drawn inside the picture (black bars encoded into the frames are detected and skipped), in
@@ -248,6 +263,9 @@ because the app only advertises what it can play.
 
 ## How it fits together
 
+The behaviour is specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in
+[`openspec/specs`](openspec/specs) (built as the changes archived in [`openspec/changes/archive`](openspec/changes/archive)).
+
 ```
 App/Shared               All apps: sign-in, browser, Home and series models, PlaybackController, Now Playing, PiP
 App/macOS, App/iOS,      Each app's screens and player
@@ -260,8 +278,10 @@ Packages/PlayerCore      Playback engine
 scripts/                 FFmpeg build, test fixtures, test HTTP server, icons, the Mac release
 ```
 
-## Licences
+## Licence and credits
 
-Tinyfin dynamically links an LGPL-only build of FFmpeg. See
+The source is public, but no licence has been chosen for Tinyfin's own code yet.
+
+Tinyfin plays files with [FFmpeg](https://ffmpeg.org): it dynamically links an LGPL-only build of FFmpeg. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `scripts/build-ffmpeg.sh` for the exact version and
 configuration.
