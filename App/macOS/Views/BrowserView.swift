@@ -46,6 +46,9 @@ struct BrowserView: View {
         }
         .environment(browser)
         .preferredColorScheme(.dark)
+        // The page draws its own outline and takes the arrows, Return and Space itself. With the
+        // Mac's keyboard navigation on, the system's ring sat on Home and no key moved it away.
+        .focusEffectDisabled()
         .background(KeyMonitor(handler: handle))
         .onChange(of: browser.tab) { _, _ in
             path = []
