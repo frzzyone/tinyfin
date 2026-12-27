@@ -280,7 +280,8 @@ scripts/                 FFmpeg build, test fixtures, test HTTP server, icons, t
 
 ## Licence and credits
 
-The source is public, but no licence has been chosen for Tinyfin's own code yet.
+Tinyfin is open source: its own code is under the [MIT licence](LICENSE). FFmpeg keeps its own
+licence, the LGPL.
 
 Tinyfin plays files with [FFmpeg](https://ffmpeg.org): it dynamically links an LGPL-only build of FFmpeg. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `scripts/build-ffmpeg.sh` for the exact version and
