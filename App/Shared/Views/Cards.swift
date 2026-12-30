@@ -84,6 +84,15 @@ struct ItemCard: View {
         return CGSize(width: width, height: width * base.height / base.width)
     }
 
+    /// The Mac's wide episode cards: a badge by width would cover a quarter of the still.
+    private static var badgeByShortSide: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     /// Offline on the iPhone, a title that can't play here.
     private var notDownloaded: Bool {
         #if os(iOS)
@@ -109,7 +118,7 @@ struct ItemCard: View {
                 .overlay(alignment: .topTrailing) {
                     if item.userData?.played == true {
                         // Big enough to read at a glance on a bright poster: amber, sized with the card.
-                        let badge = max(20, size.width * 0.16)
+                        let badge = max(20, (Self.badgeByShortSide ? min(size.width, size.height) : size.width) * 0.16)
                         Image(systemName: "checkmark")
                             .font(.system(size: badge * 0.5, weight: .heavy))
                             .foregroundStyle(BrowserStyle.ground)
@@ -125,9 +134,9 @@ struct ItemCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
                 .overlay {
                     if selected {
-                        RoundedRectangle(cornerRadius: BrowserStyle.corner + 3)
-                            .stroke(BrowserStyle.text, lineWidth: 2)
-                            .padding(-3)
+                        RoundedRectangle(cornerRadius: BrowserStyle.corner + 4.5)
+                            .stroke(BrowserStyle.accent, lineWidth: 3)
+                            .padding(-4.5)
                     } else if hovering {
                         RoundedRectangle(cornerRadius: BrowserStyle.corner)
                             .stroke(.white.opacity(0.45), lineWidth: 1.5)
@@ -158,12 +167,7 @@ struct ItemCard: View {
         }
         .frame(width: size.width, alignment: .leading)
         .contentShape(Rectangle())
-        .onPointerHover { over in
-            hovering = over
-            #if os(macOS)
-            if over { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            #endif
-        }
+        .onPointerHover { hovering = $0 }
     }
 }
 

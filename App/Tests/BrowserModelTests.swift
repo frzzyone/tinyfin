@@ -121,6 +121,80 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertEqual(applied, [2])
     }
 
+    func testGoingBackOutlinesTheTitleThePageWasOpenedFrom() {
+        let model = BrowserModel()
+        let films = (0..<6).map { item("g\($0)") }
+        let grid: [(layout: RowLayout, items: [BaseItem])] = [(RowLayout(id: "grid", count: 6, columns: 3), films)]
+        model.setRows(grid, owner: "movies")
+        model.selection = BrowserSelection(row: "grid", index: 4)
+        model.openQuickLook(films[4], in: films)
+        model.open(.titles(.person(id: "p", name: "Zoltan Korda")))
+        XCTAssertNil(model.quickLook, "following a link closes the quick look")
+        XCTAssertNil(model.selection)
+        model.setRows([(RowLayout(id: "grid", count: 2, columns: 3), Array(films.prefix(2)))], owner: "person")
+        XCTAssertNil(model.selection, "the new page has its own outline")
+        model.selection = BrowserSelection(row: "grid", index: 1)
+        XCTAssertTrue(model.goBack())
+        model.setRows(grid, owner: "movies")
+        XCTAssertEqual(model.selection, BrowserSelection(row: "grid", index: 4))
+        XCTAssertFalse(model.goBack(), "nothing above the tab")
+    }
+
+    func testATabOrASearchLeavesThePagesAboveIt() {
+        let model = BrowserModel()
+        model.tabs = [.home, .library("shows")]
+        model.open(.series(item("silo", type: .series), seasonId: nil))
+        model.selectTab(number: 1)
+        XCTAssertTrue(model.pages.isEmpty, "the current tab leads back too")
+        model.open(.series(item("silo", type: .series), seasonId: nil))
+        model.tab = .library("shows")
+        XCTAssertTrue(model.pages.isEmpty)
+        model.open(.series(item("silo", type: .series), seasonId: nil))
+        model.searchText = "s"
+        XCTAssertTrue(model.pages.isEmpty, "results show on the tab")
+    }
+
+    func testOpeningTheSeriesAlreadyShowingOnlyChangesTheSeason() {
+        let model = BrowserModel()
+        let silo = item("silo", type: .series)
+        model.open(.series(silo, seasonId: nil))
+        model.open(.series(BaseItem(id: "silo", name: "Silo", type: .series), seasonId: nil))
+        XCTAssertEqual(model.pages, [.series(silo, seasonId: nil)])
+        model.open(.series(BaseItem(id: "silo", name: "Silo", type: .series), seasonId: "s2"))
+        XCTAssertEqual(model.pages, [.series(silo, seasonId: "s2")])
+    }
+
+    func testArrowUpReachesTheTabShowing() {
+        let model = BrowserModel()
+        model.tabs = [.home, .library("movies"), .library("shows")]
+        model.selectTab(number: 2)
+        model.setRows([(RowLayout(id: "grid", count: 4, columns: 4), (0..<4).map { item("g\($0)") })], owner: "movies")
+        model.selection = BrowserSelection(row: "grid", index: 0)
+        model.move(.up)
+        XCTAssertEqual(model.tab, .library("movies"), "↑ from the first column doesn't jump to Home")
+        XCTAssertEqual(model.selection, BrowserSelection(row: "tabs", index: 1))
+    }
+
+    func testTheOutlineFollowsTheQuickLook() {
+        let model = BrowserModel()
+        let films = (0..<3).map { item("g\($0)") }
+        model.setRows([(RowLayout(id: "grid", count: 3, columns: 3), films)], owner: "movies")
+        model.selection = BrowserSelection(row: "grid", index: 0)
+        model.openQuickLook(films[0], in: films)
+        model.stepQuickLook(forward: true)
+        XCTAssertEqual(model.selection?.index, 1)
+        model.selection = nil
+        model.stepQuickLook(forward: true)
+        XCTAssertNil(model.selection, "opened with the mouse: nothing outlined")
+    }
+
+    func testCardsFillTheWidth() {
+        XCTAssertEqual(CardGrid(fitting: 1200, minimum: 150, gap: 16).columns, 7)
+        XCTAssertEqual(CardGrid(fitting: 1200, minimum: 150, gap: 16).width, 157)
+        XCTAssertEqual(CardGrid(fitting: 1200, minimum: 240, gap: 16).columns, 4)
+        XCTAssertEqual(CardGrid(fitting: 100, minimum: 150, gap: 16).columns, 1)
+    }
+
     func testClickingASeriesOpensItsPage() {
         let model = BrowserModel()
         let row = [item("film"), item("show", type: .series)]

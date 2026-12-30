@@ -75,13 +75,61 @@ private extension BrowserSelection {
     var id: String { row }
 }
 
+/// Cards that fill a page's width: as many columns as fit at `minimum`, stretched to the edges.
+struct CardGrid: Equatable {
+    let columns: Int
+    let width: CGFloat
+
+    init(fitting total: CGFloat, minimum: CGFloat, gap: CGFloat) {
+        columns = max(1, Int((total + gap) / (minimum + gap)))
+        width = max(1, ((total - CGFloat(columns - 1) * gap) / CGFloat(columns)).rounded(.down))
+    }
+}
+
 /// Tabs, the keyboard selection, the quick look and the search text: the browser's shared state.
 @MainActor
 @Observable
 final class BrowserModel {
-    var tab: BrowserTab = .home
+    /// Another tab: the pages above the last one, its outline and the quick look go.
+    var tab: BrowserTab = .home {
+        didSet {
+            guard tab != oldValue else { return }
+            pages = []
+            restoring = nil
+            if selection?.row != Self.tabsRow { selection = nil }
+            closeQuickLook()
+        }
+    }
     var selection: BrowserSelection?
-    var searchText = ""
+    /// The pages opened above the tab, the one showing last (the Mac's; its navigation stack
+    /// writes this too). Going back outlines the title that was outlined when the page opened.
+    var pages: [BrowserPage] = [] {
+        didSet {
+            if pages.count > oldValue.count {
+                covered.append(contentsOf: Array(repeating: selection, count: pages.count - oldValue.count))
+                selection = nil
+                restoring = nil
+            } else if pages.count < oldValue.count {
+                restoring = covered[pages.count]
+                covered.removeLast(covered.count - pages.count)
+                selection = nil
+            }
+        }
+    }
+    /// The outline under each page of `pages`.
+    @ObservationIgnored private var covered: [BrowserSelection?] = []
+    /// The outline to put back once the page showing has published its rows.
+    @ObservationIgnored private var restoring: BrowserSelection?
+    /// The last title marked watched or unwatched, for the pages that show it.
+    private(set) var lastUpdate: BaseItem?
+    /// Results show on the tab itself: a page above it would hide them.
+    var searchText = "" {
+        didSet {
+            guard searchText != oldValue, !pages.isEmpty else { return }
+            pages = []
+            restoring = nil
+        }
+    }
     private(set) var quickLook: BaseItem?
     /// The row the quick look was opened from, for ← and →.
     @ObservationIgnored private var quickLookRow: [BaseItem] = []
@@ -111,6 +159,10 @@ final class BrowserModel {
            !layouts.contains(where: { $0.id == selection.row && $0.count > selection.index }) {
             self.selection = nil
         }
+        if let wanted = restoring, layouts.contains(where: { $0.id == wanted.row && $0.count > wanted.index }) {
+            restoring = nil
+            if selection == nil { selection = wanted }
+        }
     }
 
     /// The page `owner` is going away; its rows go with it unless another page has replaced them.
@@ -122,7 +174,10 @@ final class BrowserModel {
     /// Arrow keys. From nothing, ↓ starts on the page, not the tabs; ↑ from the top row reaches
     /// the tabs, and landing on the tabs row switches the tab at once.
     func move(_ direction: MoveDirection) {
+        let wasOnTabs = selection?.row == Self.tabsRow
         selection = SelectionMath.move(selection, direction, rows: selection == nil ? pageRows : rows)
+        // Reaching the tabs from the page lands on the tab showing, whatever column it came from.
+        if selection?.row == Self.tabsRow, !wasOnTabs, let current = tabs.firstIndex(of: tab) { selection?.index = current }
         if let selection, selection.row == Self.tabsRow, tabs.indices.contains(selection.index) {
             tab = tabs[selection.index]
         }
@@ -135,9 +190,11 @@ final class BrowserModel {
         return true
     }
 
-    /// ⌘1, ⌘2, …
+    /// ⌘1, ⌘2, … and a click on a tab; the current one leads back from the pages above it.
     func selectTab(number: Int) {
         guard tabs.indices.contains(number - 1) else { return }
+        pages = []
+        restoring = nil
         tab = tabs[number - 1]
         selection = BrowserSelection(row: Self.tabsRow, index: number - 1)
     }
@@ -175,11 +232,37 @@ final class BrowserModel {
         guard let current = quickLook,
               let next = SelectionMath.neighbour(of: current.id, in: quickLookRow, forward: forward) else { return false }
         quickLook = next
+        // The outline follows, so closing the quick look leaves it on the title last seen.
+        if let selection, let index = itemsByRow[selection.row]?.firstIndex(where: { $0.id == next.id }) {
+            self.selection = BrowserSelection(row: selection.row, index: index)
+        }
+        return true
+    }
+
+    /// Opens `page` above the one showing; the same page again only closes the quick look.
+    func open(_ page: BrowserPage) {
+        closeQuickLook()
+        if case .series(let new, let season)? = Optional(page), case .series(let shown, _)? = pages.last, new.id == shown.id {
+            // The series is already showing: only another season asked for is a change.
+            guard let season else { return }
+            pages[pages.count - 1] = .series(shown, seasonId: season)
+        } else if pages.last != page {
+            pages.append(page)
+        }
+    }
+
+    /// One page back; false on the tab itself.
+    @discardableResult
+    func goBack() -> Bool {
+        guard !pages.isEmpty else { return false }
+        closeQuickLook()
+        pages.removeLast()
         return true
     }
 
     /// Keeps the quick look's item fresh after Mark watched.
     func update(_ item: BaseItem) {
+        lastUpdate = item
         if quickLook?.id == item.id { quickLook = item }
         if let index = quickLookRow.firstIndex(where: { $0.id == item.id }) { quickLookRow[index] = item }
     }

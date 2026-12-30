@@ -273,6 +273,7 @@ public struct ItemQuery: Equatable, Sendable {
     public var descending = false
     public var genreIds: [String] = []
     public var years: [Int] = []
+    public var personIds: [String] = []
     public var searchTerm: String?
     public var startIndex = 0
     public var limit = 60
@@ -296,6 +297,7 @@ public struct ItemQuery: Equatable, Sendable {
             "sortBy": sort.rawValue, "sortOrder": descending ? "Descending" : "Ascending",
             "genreIds": genreIds.isEmpty ? nil : genreIds.joined(separator: ","),
             "years": years.isEmpty ? nil : years.map(String.init).joined(separator: ","),
+            "personIds": personIds.isEmpty ? nil : personIds.joined(separator: ","),
             "searchTerm": (term?.isEmpty ?? true) ? nil : term,
             "startIndex": String(startIndex), "limit": String(limit),
             "fields": cardFields, "enableUserData": "true",

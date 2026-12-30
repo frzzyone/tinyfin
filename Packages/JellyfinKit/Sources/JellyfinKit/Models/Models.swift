@@ -54,6 +54,32 @@ public struct NameGuidPair: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Someone who made or is in an item; `type` is "Actor", "Director", "GuestStar", …
+public struct PersonInfo: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String?
+    public var role: String?
+    public var type: String?
+
+    public init(id: String, name: String?, role: String? = nil, type: String? = nil) {
+        self.id = id
+        self.name = name
+        self.role = role
+        self.type = type
+    }
+}
+
+/// A web page the server knows for an item: a trailer, or its page on IMDb.
+public struct WebLink: Codable, Sendable, Equatable {
+    public var name: String?
+    public var url: String?
+
+    public init(name: String?, url: String?) {
+        self.name = name
+        self.url = url
+    }
+}
+
 public enum ItemKind: String, Codable, Sendable {
     case movie = "Movie"
     case series = "Series"
@@ -104,6 +130,13 @@ public struct BaseItem: Codable, Sendable, Identifiable, Equatable {
     public var dateCreated: String?
     public var genres: [String]?
     public var genreItems: [NameGuidPair]?
+    /// A series' last air date, and "Continuing" or "Ended".
+    public var endDate: String?
+    public var status: String?
+    /// From the single-item request; list requests leave these three out.
+    public var people: [PersonInfo]?
+    public var externalUrls: [WebLink]?
+    public var remoteTrailers: [WebLink]?
     public var mediaSources: [MediaSourceInfo]?
     public var mediaStreams: [MediaStream]?
     /// From the single-item request; list requests leave it out.

@@ -1,22 +1,19 @@
 import JellyfinKit
 import SwiftUI
 
-/// Home: the hero, then every row that has something in it, then the keyboard hints.
+/// Home: the hero, then every row that has something in it, then Surprise Me.
 struct HomeView: View {
     @Environment(BrowserModel.self) private var browser
     let home: HomeModel
     var surpriseError: String?
-    let onPlay: (BaseItem, Bool) -> Void
-    let onOpenSeries: (BaseItem) -> Void
     let onSurprise: () -> Void
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 34) {
+                VStack(alignment: .leading, spacing: 30) {
                     if let hero = home.hero {
-                        HeroView(item: hero, selected: browser.selection == .hero, onPlay: onPlay, onOpen: onOpenSeries)
-                            .id("hero")
+                        HeroView(item: hero, selected: browser.selection == .hero).id("hero")
                     } else if let error = home.heroError {
                         InlineError(message: error) { Task { await home.load() } }
                     } else if home.isLoading {
@@ -25,28 +22,28 @@ struct HomeView: View {
                         Text(HomeModel.emptyMessage).foregroundStyle(BrowserStyle.muted).padding(.vertical, 40)
                     }
                     ForEach(home.visibleRows) { row in
-                        RowView(row: row, onOpen: onOpenSeries, onGenre: { id in Task { await home.selectGenre(id) } },
+                        RowView(row: row, onGenre: { id in Task { await home.selectGenre(id) } },
                                 onRetry: { Task { await home.load() } })
                             .id(row.id)
                     }
                     SurpriseView(error: surpriseError, onSurprise: onSurprise)
-                    footer
                 }
                 .padding(.horizontal, BrowserStyle.sidePadding)
-                .padding(.top, 22)
-                .padding(.bottom, 24)
+                .padding(.top, 6)
+                .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: browser.selection?.row) { _, row in
                 if let row { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(row, anchor: .center) } }
             }
         }
-        .onAppear(perform: publishRows)
+        .publishesRows(publishRows)
         .onChange(of: home.visibleRows) { _, _ in publishRows() }
         .onChange(of: home.hero) { _, _ in publishRows() }
     }
 
     private func publishRows() {
+        guard browser.pages.isEmpty else { return }
         var rows: [(layout: RowLayout, items: [BaseItem])] = []
         if let hero = home.hero { rows.append((RowLayout(id: "hero", count: 1), [hero])) }
         for row in home.visibleRows {
@@ -54,93 +51,116 @@ struct HomeView: View {
         }
         browser.setRows(rows, owner: "home")
     }
+}
 
-    private var footer: some View {
-        HStack(spacing: 22) {
-            KeyHint(keys: ["↑", "↓"], text: "rows, up to the tabs")
-            KeyHint(keys: ["←", "→"], text: "titles")
-            KeyHint(keys: ["⏎"], text: "play")
-            KeyHint(keys: ["space"], text: "quick look")
-            KeyHint(keys: ["S"], text: "surprise me")
-            KeyHint(keys: ["⌘1", "⌘2"], text: "tabs")
-            KeyHint(keys: ["⌘F"], text: "search")
-        }
-        .padding(.top, 6)
+extension View {
+    /// Tells the keyboard what this page's rows are when it appears and when the pages above it go.
+    /// `publish` itself checks that the page is the one showing.
+    func publishesRows(_ publish: @escaping () -> Void) -> some View { modifier(PublishesRows(publish: publish)) }
+}
+
+private struct PublishesRows: ViewModifier {
+    @Environment(BrowserModel.self) private var browser
+    let publish: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onAppear(perform: publish).onChange(of: browser.pages) { _, _ in publish() }
     }
 }
 
-/// Where you left off: backdrop, title, time left, Resume and Start over.
-struct HeroView: View {
+/// The wide picture at the top of Home and of a series page, dark on the left under the text.
+struct HeroPicture<Content: View>: View {
     @Environment(AppModel.self) private var model
     let item: BaseItem
-    let selected: Bool
-    let onPlay: (BaseItem, Bool) -> Void
-    let onOpen: (BaseItem) -> Void
-
-    private var inProgress: Bool { item.resumePositionSeconds != nil }
-    private var playable: Bool { item.type?.isPlayable ?? false }
+    let minHeight: CGFloat
+    var selected = false
+    @ViewBuilder let content: Content
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Artwork(url: model.client?.backdropImageURL(for: item, maxWidth: 1600), title: "", toneID: item.id)
-            LinearGradient(stops: [.init(color: BrowserStyle.ground.opacity(0), location: 0),
-                                   .init(color: BrowserStyle.ground.opacity(0.55), location: 0.55),
-                                   .init(color: BrowserStyle.ground.opacity(0.96), location: 1)],
-                           startPoint: UnitPoint(x: 0.5, y: 0.2), endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 14) {
+        content
+            .padding(.horizontal, 32)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .bottomLeading)
+            .background {
+                ZStack {
+                    Artwork(url: model.client?.backdropImageURL(for: item, maxWidth: 1920), title: "", toneID: item.id)
+                    LinearGradient(stops: [.init(color: BrowserStyle.shade.opacity(0.92), location: 0),
+                                           .init(color: BrowserStyle.shade.opacity(0.66), location: 0.42),
+                                           .init(color: BrowserStyle.shade.opacity(0.04), location: 0.8)],
+                                   startPoint: UnitPoint(x: 0, y: 0.6), endPoint: UnitPoint(x: 1, y: 0.4))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                if selected { RoundedRectangle(cornerRadius: 16.5).stroke(BrowserStyle.accent, lineWidth: 3).padding(-4.5) }
+            }
+    }
+}
+
+/// Where you left off: backdrop, title, time left, Resume and Start Over.
+struct HeroView: View {
+    @Environment(TitleActions.self) private var actions
+    let item: BaseItem
+    let selected: Bool
+
+    private var inProgress: Bool { item.resumePositionSeconds != nil }
+
+    var body: some View {
+        HeroPicture(item: item, minHeight: 350, selected: selected) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(inProgress ? "Where you left off" : (item.type == .episode ? "Next up" : "Just added"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(BrowserStyle.dim)
                 Text(ItemLabels.title(item))
-                    .font(.system(size: 44, weight: .bold))
+                    .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(BrowserStyle.text)
                     .lineLimit(2)
+                    .padding(.top, 5)
                 Text(ItemLabels.detail(item))
-                    .font(.system(size: 14))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(BrowserStyle.dim)
+                    .padding(.top, 5)
                 if let pct = item.userData?.playedPercentage, inProgress {
-                    ProgressLine(fraction: pct / 100).frame(width: 320).clipShape(Capsule())
+                    ProgressLine(fraction: pct / 100).frame(width: 260).clipShape(Capsule()).padding(.top, 14)
                 }
-                HStack(spacing: 14) {
-                    if playable {
-                        ActionButton(title: inProgress ? "Resume" : "Play", icon: "play.fill", role: .primary) { onPlay(item, inProgress) }
-                        if inProgress { ActionButton(title: "Start over") { onPlay(item, false) } }
+                HStack(spacing: 10) {
+                    if item.type?.isPlayable == true {
+                        Button(inProgress ? "Resume" : "Play", systemImage: "play.fill") { actions.play(item, inProgress) }
+                            .actionStyle(primary: true)
+                        if inProgress { Button("Start Over") { actions.play(item, false) }.actionStyle() }
                     } else {
-                        ActionButton(title: "Open", icon: "chevron.right", role: .primary) { onOpen(item) }
+                        Button("Open Series") { actions.open(item) }.actionStyle(primary: true)
                     }
-                    KeyHint(keys: ["⏎"], text: inProgress ? "resumes" : "plays").padding(.leading, 6)
                 }
-                .padding(.top, 6)
+                .padding(.top, 18)
             }
-            .padding(.horizontal, 40)
-            .padding(.bottom, 36)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: 560, alignment: .leading)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 440)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            if selected { RoundedRectangle(cornerRadius: 13).stroke(BrowserStyle.text, lineWidth: 2).padding(-3) }
-        }
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .titleMenu(item, in: [item])
     }
 }
 
 /// One row: its header, the genre pills when it has them, and the strip of cards.
 struct RowView: View {
     @Environment(BrowserModel.self) private var browser
+    @Environment(TitleActions.self) private var actions
     let row: HomeRow
-    let onOpen: (BaseItem) -> Void
+    /// A library's row lines its posters up with the grid under it.
+    var posterWidth: CGFloat? = nil
     let onGenre: (String) -> Void
     let onRetry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
                 Text(row.title)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(BrowserStyle.text)
                 if !row.genres.isEmpty {
-                    GenreStrip(genres: row.genres, selected: row.genreId, onSelect: onGenre)
+                    PopUp(items: row.genres.map { .init(id: $0.id, title: $0.name ?? "?") }, selected: row.genreId,
+                          accessibilityLabel: "Genre", onSelect: onGenre)
+                        .fixedSize()
                 } else if let subtitle = row.subtitle {
                     Text(subtitle).font(.system(size: 13)).foregroundStyle(BrowserStyle.muted)
                 }
@@ -150,16 +170,17 @@ struct RowView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: BrowserStyle.rowGap) {
+                        LazyHStack(alignment: .top, spacing: 16) {
                             ForEach(Array(row.items.enumerated()), id: \.element.id) { index, item in
                                 let selected = browser.selection == BrowserSelection(row: row.id, index: index)
-                                ItemCard(item: item, shape: row.shape, selected: selected)
+                                ItemCard(item: item, shape: row.shape, selected: selected, width: row.shape == .poster ? posterWidth : nil)
                                     .id(item.id)
-                                    .onTapGesture { browser.click(item, in: row.items, openSeries: onOpen) }
+                                    .onTapGesture { browser.click(item, in: row.items, openSeries: actions.open) }
                                     // Not .onTapGesture(count: 2): beside it, every single click waits out
                                     // the double-click time. A series' page is already open by the second click.
-                                    .simultaneousGesture(TapGesture(count: 2).onEnded { if item.type != .series { onOpen(item) } })
-                                    .cardAccessibility { browser.click(item, in: row.items, openSeries: onOpen) }
+                                    .simultaneousGesture(TapGesture(count: 2).onEnded { if item.type != .series { actions.open(item) } })
+                                    .titleMenu(item, in: row.items)
+                                    .cardAccessibility { browser.click(item, in: row.items, openSeries: actions.open) }
                             }
                         }
                         // Room for the hover lift (4% of a 264 pt still is 5.3 pt a side) and the selection outline.
@@ -176,57 +197,20 @@ struct RowView: View {
     }
 }
 
-/// The genres of the genre row, as pills; the first six plus a menu for the rest.
-struct GenreStrip: View {
-    let genres: [NameGuidPair]
-    let selected: String?
-    /// The pill the arrow keys outline, counted from the first.
-    var keyed: Int? = nil
-    let onSelect: (String) -> Void
-    /// Shown as pills; the rest are under More….
-    static let shown = 6
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(genres.prefix(Self.shown).enumerated()), id: \.element.id) { index, genre in
-                Pill(title: genre.name ?? "?", on: genre.id == selected, keyed: index == keyed) { onSelect(genre.id) }
-            }
-            if genres.count > Self.shown {
-                Menu {
-                    ForEach(genres.dropFirst(Self.shown)) { genre in
-                        Button(genre.name ?? "?") { onSelect(genre.id) }
-                    }
-                } label: {
-                    Text("More…").font(.system(size: 13)).foregroundStyle(BrowserStyle.dim)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-            }
-        }
-    }
-}
-
 /// One random unwatched film, straight into the quick look.
 struct SurpriseView: View {
     var error: String?
     let onSurprise: () -> Void
 
     var body: some View {
-        HStack(spacing: 22) {
-            ActionButton(title: "Surprise me", icon: "shuffle", role: .primary, action: onSurprise)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("One random film you haven't seen, straight into the quick look")
-                    .font(.system(size: 15, weight: .medium)).foregroundStyle(BrowserStyle.text)
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(BrowserStyle.muted)
-                } else {
-                    Text("Press again for another.").font(.system(size: 13)).foregroundStyle(BrowserStyle.muted)
-                }
+        HStack(spacing: 16) {
+            Button("Surprise Me", systemImage: "shuffle", action: onSurprise).actionStyle()
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(BrowserStyle.muted)
+            } else {
+                Text("One random film you haven't seen. Press again for another.").foregroundStyle(BrowserStyle.muted)
             }
-            Spacer()
-            KeyCap(label: "S")
         }
-        .padding(.horizontal, 26).padding(.vertical, 22)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrowserStyle.line))
+        .font(.system(size: 13))
     }
 }

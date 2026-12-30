@@ -24,6 +24,16 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertEqual(model.nextUp?.id, "e3")
     }
 
+    func testOpensOnTheSeasonAskedFor() async {
+        var next = item("e3", type: .episode)
+        next.seasonId = "s2"
+        service.nextUpBySeries["show"] = [next]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load(seasonId: "s1")
+        XCTAssertEqual(model.season?.id, "s1")
+        XCTAssertEqual(model.nextUp?.id, "e3", "Resume is still the next episode")
+    }
+
     func testWithoutNextUpPlaysTheFirstEpisode() async {
         let model = SeriesModel(series: item("show", type: .series), service: service)
         await model.load()

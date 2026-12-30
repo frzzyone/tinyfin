@@ -1,176 +1,195 @@
 import JellyfinKit
 import SwiftUI
 
-/// The overlay a title opens into: poster, facts, overview, progress, Resume or Play, Start over,
-/// Mark watched, Download to phone (On phone once the phone holds it; for a series, its next
-/// episodes). ← → move along the row; Esc closes.
+/// The panel a title opens into: its poster (an episode's still, with the next episode under it),
+/// facts, overview, links, progress and actions. ← → move along the row; Esc, the close button or
+/// a click beside it closes.
 struct QuickLookView: View {
     @Environment(AppModel.self) private var model
+    @Environment(BrowserModel.self) private var browser
+    @Environment(TitleActions.self) private var actions
     let item: BaseItem
-    let onPlay: (BaseItem, Bool) -> Void
-    let onOpenSeries: (BaseItem) -> Void
-    let onUpdate: (BaseItem) -> Void
-    let onClose: () -> Void
     @State private var details: BaseItem?
-    @State private var marking = false
-    @State private var markError: String?
-    /// The queue the iPhone takes from (`SendToPhone`), read with the item.
-    @State private var sendPrefs: [String: String] = [:]
+    @State private var next: BaseItem?
 
     private var shown: BaseItem {
-        var merged = details ?? item
-        // The row's item carries fresher user data after Mark watched.
-        if details != nil { merged.userData = item.userData ?? merged.userData }
+        // The item before this one's, until this one's are here.
+        guard var merged = details, merged.id == item.id else { return item }
+        // The row's item carries fresher user data after Mark as Watched.
+        merged.userData = item.userData ?? merged.userData
         return merged
     }
     private var inProgress: Bool { shown.resumePositionSeconds != nil }
-    private var playable: Bool { shown.type?.isPlayable ?? false }
-    private var watched: Bool { shown.userData?.played == true }
+    private var isEpisode: Bool { shown.type == .episode }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 26) {
-            Artwork(url: model.client?.primaryImageURL(for: shown, maxHeight: 600), title: ItemLabels.title(shown), toneID: shown.id)
-                .frame(width: 180, height: 270)
-                .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if shown.type == .episode, let series = shown.seriesName {
-                            Text(series).font(.system(size: 14, weight: .medium)).foregroundStyle(BrowserStyle.dim)
-                        }
-                        Text(shown.displayName)
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(BrowserStyle.text)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    HStack(spacing: 14) {
-                        KeyHint(keys: ["←", "→"], text: "next title")
-                        KeyHint(keys: ["esc"], text: "closes")
-                    }
-                }
-                Text(facts).font(.system(size: 14)).foregroundStyle(BrowserStyle.dim)
-                if let overview = shown.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.system(size: 15))
-                        .lineSpacing(3)
-                        .foregroundStyle(Color(red: 0xd6 / 255, green: 0xd2 / 255, blue: 0xcb / 255))
-                        .lineLimit(5)
-                        .frame(maxWidth: 560, alignment: .leading)
-                } else if details == nil {
-                    ProgressView().controlSize(.small)
-                }
-                if inProgress, let pct = shown.userData?.playedPercentage {
-                    ProgressLine(fraction: pct / 100).clipShape(Capsule())
-                    if let left = ItemLabels.timeLeft(shown) {
-                        Text(left).font(.system(size: 13)).foregroundStyle(BrowserStyle.muted)
-                    }
-                }
-                if let markError {
-                    Text(markError).font(.system(size: 13)).foregroundStyle(.red)
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 12) {
-                    if playable {
-                        ActionButton(title: inProgress ? "Resume" : "Play", icon: "play.fill", role: .primary) { onPlay(shown, inProgress) }
-                        if inProgress { ActionButton(title: "Start over") { onPlay(shown, false) } }
-                    } else {
-                        ActionButton(title: "Open series", icon: "chevron.right", role: .primary) { onOpenSeries(shown) }
-                    }
-                    if playable {
-                        ActionButton(title: watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
-                            .disabled(marking)
-                    }
-                    if SendToPhone.offers(shown, prefs: sendPrefs) && SendToPhone.isOnPhone(shown.id, in: sendPrefs) {
-                        ActionButton(title: "On phone", icon: "iphone") {}
-                            .disabled(true)
-                    } else if SendToPhone.offers(shown, prefs: sendPrefs) {
-                        let queued = SendToPhone.isQueued(shown.id, in: sendPrefs)
-                        ActionButton(title: queued ? "Queued for phone" : "Download to phone",
-                                     icon: queued ? "checkmark" : "iphone") { Task { await send(!queued) } }
-                            .disabled(marking)
-                    } else if shown.type == .series {
-                        SendSeriesButton(series: shown, error: $markError)
-                    }
-                    Spacer()
-                }
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: 24) {
+            if isEpisode { stillColumn } else {
+                Artwork(url: model.client?.primaryImageURL(for: shown, maxHeight: 600), title: ItemLabels.title(shown), toneID: shown.id)
+                    .frame(width: 180, height: 270)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            text
         }
         .padding(24)
-        .frame(width: 820, height: 318)
-        .background(BrowserStyle.raised, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(BrowserStyle.line))
-        .shadow(color: .black.opacity(0.5), radius: 30, y: 20)
+        .frame(maxWidth: isEpisode ? 900 : 820)
+        .background {
+            RoundedRectangle(cornerRadius: 20).fill(.regularMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 20).fill(BrowserStyle.ground.opacity(0.35)))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.18)))
+        .overlay(alignment: .topTrailing) {
+            Button { browser.closeQuickLook() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                .buttonStyle(.bordered).buttonBorderShape(.circle)
+                .help("Close")
+                .accessibilityLabel("Close")
+                .padding(16)
+        }
+        // Clicks on the panel don't reach the page's close.
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onTapGesture {}
+        .shadow(color: .black.opacity(0.55), radius: 35, y: 20)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
         .task(id: item.id) {
-            details = nil
-            markError = nil
+            next = nil
             guard let client = model.client else { return }
-            async let prefs = try? client.customPreferences(id: SendToPhone.recordId)
-            details = try? await client.item(id: item.id)
-            sendPrefs = await prefs ?? [:]
-            #if DEBUG
-            // Check hook: TJ_SEND_TO_IPHONE=1 presses Download to phone (clicks don't reach a background app).
-            if ProcessInfo.processInfo.environment["TJ_SEND_TO_IPHONE"] != nil, SendToPhone.offers(shown, prefs: sendPrefs) {
-                await send(true)
+            async let queue: Void = actions.refresh()
+            if let fresh = try? await client.item(id: item.id), !Task.isCancelled { details = fresh }
+            if item.type == .episode, let series = item.seriesId ?? details?.seriesId {
+                let pair = try? await client.episodes(seriesId: series, from: item.id, limit: 2)
+                if !Task.isCancelled { next = pair?.first { $0.id != item.id } }
             }
-            #endif
+            await queue
         }
     }
 
-    private var facts: String {
-        var parts: [String] = []
-        if shown.type == .episode {
-            if let label = shown.episodeLabel { parts.append(label.replacingOccurrences(of: " · ", with: " ")) }
-            if let date = shown.dateLabel { parts.append(date) }
-        } else if let year = shown.productionYear {
-            parts.append(String(year))
+    private var stillColumn: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Artwork(url: model.client?.primaryImageURL(for: shown, maxHeight: 450), title: "", toneID: shown.id)
+                .frame(width: 272, height: 153)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            if let next {
+                Button { browser.openQuickLook(next, in: [item, next]) } label: {
+                    HStack(spacing: 11) {
+                        Artwork(url: model.client?.primaryImageURL(for: next, maxHeight: 160), title: "", toneID: next.id)
+                            .frame(width: 96, height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Next episode").font(.system(size: 12)).foregroundStyle(BrowserStyle.muted)
+                            Text([next.indexNumber.map { "E\($0)" }, next.displayName].compactMap { $0 }.joined(separator: " "))
+                                .font(.system(size: 13)).foregroundStyle(BrowserStyle.accent).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        if let runtime = shown.runtimeMinutes, shown.type != .series { parts.append(ItemLabels.minutes(runtime)) }
-        if let genres = shown.genres, !genres.isEmpty { parts.append(genres.prefix(2).joined(separator: ", ")) }
-        parts += shown.formatBadges
-        return parts.joined(separator: " · ")
+        .frame(width: 272)
     }
 
-    /// Read just before writing: the phone may have taken from the queue meanwhile.
-    private func send(_ queued: Bool) async {
-        guard let client = model.client else { return }
-        marking = true
-        defer { marking = false }
-        do {
-            let current = try await client.customPreferences(id: SendToPhone.recordId)
-            let updated = SendToPhone.setting(shown.id, queued: queued, in: current)
-            try await client.setCustomPreferences(updated, id: SendToPhone.recordId)
-            sendPrefs = updated
-            markError = nil
-        } catch {
-            markError = describe(error)
-        }
-    }
-
-    private func mark(_ played: Bool) async {
-        guard let client = model.client else { return }
-        marking = true
-        defer { marking = false }
-        do {
-            let data = try await client.markPlayed(shown.id, played: played)
-            var updated = item
-            updated.userData = data
-            if !played { updated.userData?.playbackPositionTicks = 0 }
-            onUpdate(updated)
-            markError = nil
-            // Marked watched while queued for the phone: off the queue (the phone would skip it anyway).
-            if played, let prefs = try? await client.customPreferences(id: SendToPhone.recordId) {
-                let off = SendToPhone.watchedSinceQueued([updated], prefs: prefs)
-                if !off.isEmpty {
-                    let unqueued = SendToPhone.setting(off, queued: false, in: prefs)
-                    try? await client.setCustomPreferences(unqueued, id: SendToPhone.recordId)
-                    sendPrefs = unqueued
+    private var text: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if isEpisode, let series = shown.seriesName, let page = shown.seriesPage, case .series(let item, _) = page {
+                    LinkLine(links: [TitleLink(text: series, url: BrowserPage.series(item, seasonId: nil).url)])
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.bottom, 3)
+                }
+                Text(shown.displayName)
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(BrowserStyle.text)
+                    .lineLimit(2)
+            }
+            .padding(.trailing, 36) // clear of the close button
+            facts.font(.system(size: 13.5)).padding(.top, 6)
+            if let overview = shown.overview, !overview.isEmpty {
+                Text(overview)
+                    .font(.system(size: 14))
+                    .lineSpacing(3)
+                    .foregroundStyle(BrowserStyle.text)
+                    .lineLimit(5)
+                    .padding(.top, 12)
+            }
+            // Room for the lines before they arrive, or the panel grows under the pointer.
+            CreditLines(item: shown)
+                .frame(minHeight: isEpisode ? 42 : 66, alignment: .top)
+                .padding(.top, 14)
+            if inProgress, let pct = shown.userData?.playedPercentage {
+                ProgressLine(fraction: pct / 100).clipShape(Capsule()).padding(.top, 14)
+                if let left = ItemLabels.timeLeft(shown) {
+                    Text(left).font(.system(size: 12)).foregroundStyle(BrowserStyle.dim).padding(.top, 6)
                 }
             }
-        } catch {
-            markError = describe(error)
+            Spacer(minLength: 18)
+            buttons
+        }
+        .frame(maxWidth: .infinity, minHeight: 270, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var facts: some View {
+        if isEpisode {
+            let season = shown.parentIndexNumber.map { $0 == 0 ? "Specials" : "Season \($0)" }
+            HStack(spacing: 0) {
+                if let season, let page = shown.seriesPage {
+                    LinkLine(links: [TitleLink(text: season, url: page.url)])
+                    Text(" · ").foregroundStyle(BrowserStyle.dim)
+                }
+                Text(([shown.indexNumber.map { "Episode \($0)" }, ItemLabels.airDate(shown), runtime].compactMap { $0 }
+                      + shown.formatBadges).joined(separator: " · "))
+                    .foregroundStyle(BrowserStyle.dim)
+            }
+        } else {
+            LinkLine(lead: ([ItemLabels.years(shown), runtime].compactMap { $0 } + shown.formatBadges).joined(separator: " · "),
+                     links: shown.genreLinks)
+        }
+    }
+
+    private var runtime: String? { shown.runtimeMinutes.flatMap { $0 > 0 ? ItemLabels.minutes($0) : nil } }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            if shown.type?.isPlayable == true {
+                Button(inProgress ? "Resume" : "Play", systemImage: "play.fill") { actions.play(shown, inProgress) }
+                    .actionStyle(primary: true)
+                if inProgress { Button("Start Over") { actions.play(shown, false) }.actionStyle() }
+                let watched = shown.userData?.played == true
+                Button(watched ? "Mark as Unwatched" : "Mark as Watched") { Task { await actions.mark(item, played: !watched) } }
+                    .actionStyle()
+                    .disabled(actions.busy)
+            } else {
+                Button("Open Series") { actions.open(shown) }.actionStyle(primary: true)
+            }
+            PhoneButton(item: shown)
+        }
+        .lineLimit(1)
+    }
+}
+
+/// A film's or an episode's Download to Phone, once an iPhone has synced; a series has
+/// `SendSeriesButton`.
+struct PhoneButton: View {
+    @Environment(TitleActions.self) private var actions
+    let item: BaseItem
+
+    var body: some View {
+        if SendToPhone.offers(item, prefs: actions.prefs) {
+            if SendToPhone.isOnPhone(item.id, in: actions.prefs) {
+                Button("On Phone", systemImage: "iphone") {}.actionStyle().disabled(true)
+            } else {
+                let queued = SendToPhone.isQueued(item.id, in: actions.prefs)
+                Button(queued ? "Queued for Phone" : "Download to Phone", systemImage: queued ? "checkmark" : "iphone") {
+                    Task { await actions.sendToPhone(item, queued: !queued) }
+                }
+                .actionStyle()
+                .disabled(actions.busy)
+            }
+        } else if item.type == .series {
+            SendSeriesButton(series: item)
         }
     }
 }

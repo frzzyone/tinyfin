@@ -34,6 +34,7 @@ struct TinyJellyfinApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            BrowserCommands()
             PlaybackCommands(controller: model.player)
             CommandGroup(after: .appInfo) { AcknowledgementsCommand() }
         }

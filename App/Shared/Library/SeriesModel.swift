@@ -41,15 +41,15 @@ final class SeriesModel {
         seasons.filter { $0.indexNumber != 0 } + seasons.filter { $0.indexNumber == 0 }
     }
 
-    /// Opens on the season of the next episode. Not knowing the next episode (offline, say) still
+    /// Opens on `seasonId`, else on the season of the next episode. Not knowing the next episode (offline, say) still
     /// shows the seasons.
-    func load() async {
+    func load(seasonId: String? = nil) async {
         do {
             async let next = try? service.nextUp(limit: 1, seriesId: series.id)
             seasons = Self.ordered(try await service.seasons(seriesId: series.id))
             nextUp = await next?.first
             error = nil
-            if let start = seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
+            if let start = seasons.first(where: { $0.id == seasonId }) ?? seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
                 await select(start)
             }
             if nextUp == nil { nextUp = episodes.first { $0.userData?.played != true } ?? episodes.first }

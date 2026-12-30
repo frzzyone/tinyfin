@@ -2,59 +2,80 @@ import JellyfinKit
 import PlayerCore
 import SwiftUI
 
-/// The main window: a top bar with Home and one tab per library, the page for the selected tab
-/// (or search results while there is a search term), the quick look over it, and the keyboard.
+/// The page a view is shown on: nil on a tab itself, else a page opened above it. Only the one
+/// showing tells the keyboard what its rows are.
+extension EnvironmentValues {
+    @Entry var browserPage: BrowserPage?
+}
+
+/// The main window: a bar with Home and one tab per library that stays put, the page for the
+/// selected tab (or search results while there is a search term) with the pages opened above it,
+/// the quick look over it, and the keyboard.
 struct BrowserView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     let session: SignedInSession
     @State private var browser = BrowserModel()
+    @State private var actions = TitleActions()
     @State private var home: HomeModel?
     @State private var libraries: Loader<[BaseItem]>?
-    @State private var path: [BaseItem] = []
     @State private var surpriseError: String?
     @State private var lastPlayedID: String?
-    @FocusState private var searchFocused: Bool
+    @State private var search = SearchFocus()
     /// When S last asked for a surprise: a letter straight after turns it into a search for "s…".
     @State private var surpriseKeyAt: Date?
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ZStack {
-                BrowserStyle.ground.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    topBar
-                    content
-                }
-            }
-            .navigationDestination(for: BaseItem.self) { item in
-                SeriesPage(series: item, onPlay: play)
+        VStack(spacing: 0) {
+            topBar
+            NavigationStack(path: Bindable(browser).pages) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(BrowserStyle.ground)
+                    .navigationDestination(for: BrowserPage.self) { page in
+                        pageView(page)
+                            .id(page)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(BrowserStyle.ground)
+                            .environment(\.browserPage, page)
+                            // The page has its own, beside its title: the system's sits in the title bar.
+                            .navigationBarBackButtonHidden(true)
+                    }
             }
         }
-        // Over the stack, so it shows over a series page too.
+        .background(BrowserStyle.ground.ignoresSafeArea())
         .overlay {
             if let item = browser.quickLook {
                 ZStack {
-                    Color.black.opacity(0.45).ignoresSafeArea()
+                    // The page stays as bright as it was; a click on it closes the panel.
+                    Color.clear.contentShape(Rectangle()).ignoresSafeArea()
                         .onTapGesture { browser.closeQuickLook() }
-                    QuickLookView(item: item, onPlay: play, onOpenSeries: open, onUpdate: update,
-                                  onClose: { browser.closeQuickLook() })
+                        .accessibilityHidden(true)
+                    QuickLookView(item: item).padding(24)
                 }
                 .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.12), value: browser.quickLook == nil)
         .environment(browser)
+        .environment(actions)
+        .environment(\.openURL, OpenURLAction { url in
+            guard let page = BrowserPage(url: url) else { return .systemAction }
+            browser.open(page)
+            return .handled
+        })
+        .focusedSceneValue(\.browserMenu, menu)
+        .alert("That didn't work", isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(actions.error ?? "")
+        }
         .preferredColorScheme(.dark)
         // The page draws its own outline and takes the arrows, Return and Space itself. With the
         // Mac's keyboard navigation on, the system's ring sat on Home and no key moved it away.
         .focusEffectDisabled()
         .background(KeyMonitor(handler: handle))
-        .onChange(of: browser.tab) { _, _ in
-            path = []
-            if browser.selection?.row != BrowserModel.tabsRow { browser.selection = nil }
-            browser.closeQuickLook()
-        }
+        .onChange(of: browser.pages) { _, _ in search.leave() }
         .onChange(of: model.player.status) { was, now in
             // The player stopped: positions on the server changed, so the hero and the rows follow.
             guard now == .idle || now == .ended, was != .idle, let playedID = lastPlayedID else { return }
@@ -66,136 +87,160 @@ struct BrowserView: View {
         .onChange(of: libraries?.state.value?.map(\.id)) { _, ids in
             browser.tabs = [.home] + (ids ?? []).map { BrowserTab.library($0) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The phone may have synced meanwhile.
+            Task { await actions.refresh() }
+        }
         .task {
             guard let client = model.client else { return }
+            actions.client = client
+            actions.play = play
+            actions.open = open
+            actions.updated = update
             let loader = Loader { try await client.libraries() }
             libraries = loader
             let home = HomeModel(service: client)
             self.home = home
             async let libs: Void = loader.load()
             async let rows: Void = home.load()
-            _ = await (libs, rows)
+            async let queue: Void = actions.refresh()
+            _ = await (libs, rows, queue)
             #if DEBUG
-            // Screenshot hooks: TJ_BROWSER_TAB=<library name> opens that tab, TJ_BROWSER_QUICKLOOK=hero|<item id>
-            // opens the quick look, TJ_BROWSER_SELECT=<row>,<index> outlines a title.
-            let env = ProcessInfo.processInfo.environment
-            if let name = env["TJ_BROWSER_TAB"], let library = loader.state.value?.first(where: { $0.displayName == name }) {
-                browser.tab = .library(library.id)
-            }
-            if let select = env["TJ_BROWSER_SELECT"]?.split(separator: ","), select.count == 2, let index = Int(select[1]) {
-                browser.selection = BrowserSelection(row: String(select[0]), index: index)
-            }
-            if let text = env["TJ_BROWSER_SEARCH"] { browser.searchText = text }
-            // TJ_BROWSER_SERIES=<title> opens that series' page (before the quick look, which it would close).
-            if let title = env["TJ_BROWSER_SERIES"] {
-                var query = ItemQuery(types: [.series], limit: 1)
-                query.searchTerm = title
-                if let series = try? await client.items(query).items.first { open(series) }
-            }
-            if let target = env["TJ_BROWSER_QUICKLOOK"] {
-                if target == "hero", let hero = home.hero { browser.openQuickLook(hero, in: [hero]) }
-                else if let item = try? await client.item(id: target) { browser.openQuickLook(item, in: [item]) }
-            }
+            await pose(client, libraries: loader.state.value ?? [], home: home)
             #endif
         }
     }
 
+    #if DEBUG
+    /// Screenshot hooks: TJ_BROWSER_TAB=<library name> opens that tab, TJ_BROWSER_QUICKLOOK=hero|<item id>
+    /// opens the quick look, TJ_BROWSER_SELECT=<row>,<index> outlines a title,
+    /// TJ_BROWSER_SERIES=<title> opens that series' page, TJ_BROWSER_LINK=<director|genre|similar> follows
+    /// that link of the quick look's title, TJ_SNAPSHOT=<file.png> writes the window's picture 6 s later
+    /// (also with the screen locked, when `screencapture` can't).
+    private func pose(_ client: JellyfinClient, libraries: [BaseItem], home: HomeModel) async {
+        let env = ProcessInfo.processInfo.environment
+        if let name = env["TJ_BROWSER_TAB"], let library = libraries.first(where: { $0.displayName == name }) {
+            browser.tab = .library(library.id)
+        }
+        if let select = env["TJ_BROWSER_SELECT"]?.split(separator: ","), select.count == 2, let index = Int(select[1]) {
+            browser.selection = BrowserSelection(row: String(select[0]), index: index)
+        }
+        if let text = env["TJ_BROWSER_SEARCH"] { browser.searchText = text }
+        // Before the quick look, which it would close.
+        if let title = env["TJ_BROWSER_SERIES"] {
+            var query = ItemQuery(types: [.series], limit: 1)
+            query.searchTerm = title
+            if let series = try? await client.items(query).items.first { open(series) }
+        }
+        if let target = env["TJ_BROWSER_QUICKLOOK"] {
+            if target == "hero", let hero = home.hero { browser.openQuickLook(hero, in: [hero]) }
+            else if let item = try? await client.item(id: target) {
+                browser.openQuickLook(item, in: [item])
+                let link = switch env["TJ_BROWSER_LINK"] {
+                case "director": item.directorLinks.first
+                case "genre": item.genreLinks.first
+                case "similar": item.seeAlsoLinks.first
+                default: TitleLink?.none
+                }
+                if let page = link.flatMap({ BrowserPage(url: $0.url) }) { browser.open(page) }
+            }
+        }
+        if let size = env["TJ_WINDOW"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            search.field?.window?.setContentSize(NSSize(width: size[0], height: size[1]))
+        }
+        if let file = env["TJ_SNAPSHOT"] {
+            try? await Task.sleep(for: .seconds(6))
+            WindowSnapshot.write(search.field?.window, to: file)
+        }
+    }
+    #endif
+
     // MARK: Top bar
 
+    /// Every tab's name, Home first; in step with `browser.tabs`.
+    private var tabTitles: [String] { ["Home"] + (libraries?.state.value ?? []).map(\.displayName) }
+
     private var topBar: some View {
-        HStack(spacing: 32) {
+        HStack(spacing: 20) {
             HStack(spacing: 10) {
                 Image("Mark")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
                 Text("Tinyfin")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(BrowserStyle.text)
             }
-            .padding(.leading, 70) // room for the traffic lights
-            HStack(spacing: 26) {
-                tab("Home", .home, index: 0)
-                ForEach(Array((libraries?.state.value ?? []).enumerated()), id: \.element.id) { index, library in
-                    tab(library.displayName, .library(library.id), index: index + 1)
+            .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 12) {
+                // As many tabs as fit; the rest under More.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array((1...tabTitles.count).reversed()), id: \.self) { tabs(showing: $0) }
                 }
                 if case .failed(let message)? = libraries?.state {
-                    Button("Libraries didn't load · Retry") { Task { await libraries?.load() } }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 13))
-                        .foregroundStyle(BrowserStyle.muted)
-                        .help(message)
+                    Button("Retry") { Task { await libraries?.load() } }
+                        .help("Libraries didn't load: \(message)")
                 }
             }
-            Spacer()
-            searchField
-            Menu {
-                Text(session.userName)
-                Text(session.server.name)
-                Divider()
-                Button("Sign Out") { Task { await model.session.signOut() } }
-            } label: {
-                Text(String(session.userName.prefix(1)).uppercased())
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(BrowserStyle.text)
-                    .frame(width: 32, height: 32)
-                    .background(BrowserStyle.raised, in: Circle())
-                    .overlay(Circle().stroke(BrowserStyle.line))
+            .layoutPriority(1)
+            HStack(spacing: 12) {
+                SearchField(text: Bindable(browser).searchText, focus: search)
+                    .frame(minWidth: 140, maxWidth: 220)
+                accountMenu
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Account")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, BrowserStyle.sidePadding)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
     }
 
-    private func tab(_ title: String, _ tab: BrowserTab, index: Int) -> some View {
-        let on = browser.tab == tab && browser.searchText.isEmpty
-        let keyed = browser.selection == BrowserSelection(row: BrowserModel.tabsRow, index: index)
-        return Button {
-            browser.searchText = ""
-            browser.tab = tab
-            browser.selection = nil
-        } label: {
-            Text(title)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(on ? BrowserStyle.text : BrowserStyle.muted)
-                .padding(.vertical, 6)
-                .overlay(alignment: .bottom) { Rectangle().fill(on ? BrowserStyle.accent : .clear).frame(height: 2) }
-                .padding(.horizontal, 8)
-                .overlay {
-                    if keyed { RoundedRectangle(cornerRadius: 6).stroke(BrowserStyle.text, lineWidth: 2) }
+    private func tabs(showing count: Int) -> some View {
+        let current = browser.searchText.isEmpty ? browser.tabs.firstIndex(of: browser.tab) : nil
+        let keyed = browser.selection?.row == BrowserModel.tabsRow
+        return HStack(spacing: 8) {
+            Segments(labels: Array(tabTitles.prefix(count)), selected: current.flatMap { $0 < count ? $0 : nil },
+                     accessibilityLabel: "Libraries") { go(toTab: $0 + 1) }
+                .fixedSize()
+                .modifier(KeyRing(on: keyed && (current ?? 0) < count))
+            if count < tabTitles.count {
+                let hidden = current.flatMap { $0 >= count ? $0 : nil }
+                Menu(hidden.map { tabTitles[$0] } ?? "More") {
+                    ForEach(count..<tabTitles.count, id: \.self) { index in
+                        Toggle(tabTitles[index], isOn: Binding(get: { index == current }, set: { _ in go(toTab: index + 1) }))
+                    }
                 }
-                .padding(.horizontal, -8)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
-            TextField("Just start typing", text: Bindable(browser).searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($searchFocused)
-                .onSubmit { searchFocused = false }
-                .onExitCommand { clearSearch() }
-                .frame(width: 150)
-            if !browser.searchText.isEmpty {
-                Button(action: clearSearch) { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
+                .menuStyle(.button)
+                .controlSize(.large)
+                .fixedSize()
+                .modifier(KeyRing(on: keyed && hidden != nil))
             }
         }
-        .foregroundStyle(searchFocused || !browser.searchText.isEmpty ? BrowserStyle.text : BrowserStyle.muted)
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(searchFocused ? BrowserStyle.raised : .clear, in: Capsule())
-        .overlay(Capsule().stroke(BrowserStyle.line))
+    }
+
+    private var accountMenu: some View {
+        Menu {
+            Section(session.server.name) { Text(session.userName) }
+            Button("Sign Out") { Task { await model.session.signOut() } }
+        } label: {
+            Image(systemName: "person.crop.circle")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .roundButton()
+        .fixedSize()
+        .help(session.userName)
+        .accessibilityLabel("Account")
+    }
+
+    private var menu: BrowserMenu {
+        BrowserMenu(tabs: tabTitles, canGoBack: !browser.pages.isEmpty,
+                    canQuickLook: browser.quickLook != nil || browser.selectedItem != nil,
+                    onHome: browser.tab == .home && browser.pages.isEmpty && browser.searchText.isEmpty,
+                    selectTab: go(toTab:), back: { browser.goBack() }, find: search.take,
+                    quickLook: toggleQuickLook, surprise: surprise)
     }
 
     // MARK: Pages
@@ -203,21 +248,29 @@ struct BrowserView: View {
     @ViewBuilder
     private var content: some View {
         if !browser.searchText.isEmpty {
-            LibraryTabView(parentId: nil, title: "Search", searchTerm: browser.searchText, onOpen: open)
+            LibraryTabView(parentId: nil, title: "Search", searchTerm: browser.searchText)
                 .id("search")
         } else {
             switch browser.tab {
             case .home:
                 if let home {
-                    HomeView(home: home, surpriseError: surpriseError, onPlay: play, onOpenSeries: open, onSurprise: surprise)
+                    HomeView(home: home, surpriseError: surpriseError, onSurprise: surprise)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             case .library(let id):
                 let library = libraries?.state.value?.first { $0.id == id }
-                LibraryTabView(parentId: id, title: library?.displayName ?? "Library", searchTerm: "", library: library, onOpen: open)
+                LibraryTabView(parentId: id, title: library?.displayName ?? "Library", library: library)
                     .id(id)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func pageView(_ page: BrowserPage) -> some View {
+        switch page {
+        case .series(let series, let seasonId): SeriesPage(series: series, seasonId: seasonId)
+        case .titles(let list): LibraryTabView(parentId: nil, title: list.title, list: list)
         }
     }
 
@@ -232,11 +285,21 @@ struct BrowserView: View {
 
     /// A series opens its page; anything playable plays.
     private func open(_ item: BaseItem) {
-        browser.closeQuickLook()
         switch item.type {
-        case .series?: if path.last?.id != item.id { path.append(item) }
+        case .series?: browser.open(.series(item, seasonId: nil))
         default: play(item, resume: item.resumePositionSeconds != nil)
         }
+    }
+
+    /// ⌘1, … and a click on a tab, the one showing too: it leads back from search and any page above.
+    private func go(toTab number: Int) {
+        clearSearch()
+        browser.selectTab(number: number)
+    }
+
+    private func toggleQuickLook() {
+        if browser.quickLook != nil { browser.closeQuickLook() }
+        else if let selected = browser.selectedItem { browser.openQuickLook(selected.item, in: selected.row) }
     }
 
     private func update(_ item: BaseItem) {
@@ -265,14 +328,14 @@ struct BrowserView: View {
 
     private func clearSearch() {
         browser.searchText = ""
-        searchFocused = false
+        search.leave()
     }
 
     // MARK: Keyboard
 
     /// Every key in the window. True swallows it. While the search field holds text, it keeps its
     /// keys (bar Escape); with the field empty, navigation keys are the page's even if the field
-    /// has focus, and typed characters fall through to the field.
+    /// has focus. What is typed goes to the field from here, past the menus' bare keys (S, Space).
     private func handle(_ event: NSEvent, editing: Bool) -> Bool {
         if event.isPageUp || event.isPageDown {
             clearSearch()
@@ -280,10 +343,9 @@ struct BrowserView: View {
             return true
         }
         if event.modifierFlags.contains(.command) {
-            if event.charactersIgnoringModifiers == "f" { searchFocused = true; return true }
+            if event.charactersIgnoringModifiers == "f" { search.take(); return true }
             if let digit = event.charactersIgnoringModifiers.flatMap(Int.init), (1...9).contains(digit) {
-                clearSearch()
-                browser.selectTab(number: digit)
+                go(toTab: digit)
                 return true
             }
             return false
@@ -292,22 +354,28 @@ struct BrowserView: View {
         if !editing, let at = surpriseKeyAt, Date().timeIntervalSince(at) < 0.6, let text = event.typedText {
             surpriseKeyAt = nil
             browser.closeQuickLook()
-            typeIntoSearch("s" + text)
+            search.type("s" + text)
+            return true
+        }
+        if event.isEscape {
+            if browser.quickLook != nil { browser.closeQuickLook() }
+            else if editing { clearSearch() }
+            else if browser.goBack() {}
+            else if !browser.searchText.isEmpty { clearSearch() }
+            else { browser.selection = nil }
             return true
         }
         if editing {
-            if event.isEscape { clearSearch(); return true }
-            if event.typedText != nil { return false }
+            if event.typedText != nil, let editor = search.field?.currentEditor() { editor.keyDown(with: event); return true }
             // ↑ ↓ leave the field for the results (or the page); the rest stays with the field.
             if event.isUpArrow || event.isDownArrow {
-                searchFocused = false
+                search.leave()
                 browser.move(event.isDownArrow ? .down : .up)
                 return true
             }
             if !browser.searchText.isEmpty { return false }
         }
         if browser.quickLook != nil {
-            if event.isEscape { browser.closeQuickLook(); return true }
             if event.isLeftArrow { browser.stepQuickLook(forward: false); return true }
             if event.isRightArrow { browser.stepQuickLook(forward: true); return true }
             if event.isReturn { if let item = browser.quickLook { open(item) }; return true }
@@ -318,42 +386,26 @@ struct BrowserView: View {
         if event.isDownArrow { browser.move(.down); return true }
         if event.isLeftArrow { browser.move(.left); return true }
         if event.isRightArrow { browser.move(.right); return true }
-        if event.isEscape {
-            if !browser.searchText.isEmpty { clearSearch() } else { browser.selection = nil }
-            return true
-        }
         if (event.isReturn || event.isSpace) && browser.activateSelection() { return true }
         if event.isReturn {
-            if browser.selection?.row == BrowserModel.tabsRow { browser.move(.down); return true }
+            if browser.selection?.row == BrowserModel.tabsRow {
+                // On the tabs under a page or search: back to the tab. On the tab itself: into it.
+                if !browser.pages.isEmpty, let index = browser.tabs.firstIndex(of: browser.tab) { go(toTab: index + 1) }
+                else { browser.move(.down) }
+                return true
+            }
             if let selected = browser.selectedItem { open(selected.item) }
-            else if browser.tab == .home, browser.searchText.isEmpty, let hero = home?.hero { play(hero, resume: hero.resumePositionSeconds != nil) }
+            else if browser.tab == .home, browser.pages.isEmpty, browser.searchText.isEmpty, let hero = home?.hero { play(hero, resume: hero.resumePositionSeconds != nil) }
             return true
         }
         if event.isSpace {
-            if let selected = browser.selectedItem { browser.openQuickLook(selected.item, in: selected.row) }
+            toggleQuickLook()
             return true
         }
         // Printable characters start a search; S on Home is Surprise me.
         guard let text = event.typedText else { return false }
-        if text == "s", browser.searchText.isEmpty, browser.tab == .home { surpriseKeyAt = Date(); surprise(); return true }
-        typeIntoSearch(text)
+        if text == "s", browser.searchText.isEmpty, browser.tab == .home, browser.pages.isEmpty { surpriseKeyAt = Date(); surprise(); return true }
+        search.type(text)
         return true
-    }
-
-    /// Puts the field in focus, then types the character into it once it really is the first
-    /// responder. Taking focus selects the field's whole text, so appending the character to the
-    /// binding and focusing would let the next key replace it; inserting at the end does not.
-    private func typeIntoSearch(_ text: String, attempt: Int = 0) {
-        searchFocused = true
-        let editor = NSApp.windows.lazy.compactMap { $0.firstResponder as? NSTextView }.first
-        if let editor {
-            let end = (editor.string as NSString).length
-            editor.setSelectedRange(NSRange(location: end, length: 0))
-            editor.insertText(text, replacementRange: NSRange(location: end, length: 0))
-        } else if attempt < 25 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { typeIntoSearch(text, attempt: attempt + 1) }
-        } else {
-            browser.searchText += text
-        }
     }
 }

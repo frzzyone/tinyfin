@@ -230,6 +230,7 @@ final class DiscoveryEndpointTests: XCTestCase {
         var query = ItemQuery(parentId: "lib", types: [.movie], filters: [.unplayed], sort: .dateCreated, descending: true, limit: 24)
         query.genreIds = ["g1", "g2"]
         query.years = [1990, 1991]
+        query.personIds = ["p1"]
         query.searchTerm = "  he "
         query.startIndex = 48
         _ = try await server.client().items(query)
@@ -239,6 +240,7 @@ final class DiscoveryEndpointTests: XCTestCase {
         XCTAssertEqual(queryValue(request, "sortBy"), "DateCreated")
         XCTAssertEqual(queryValue(request, "sortOrder"), "Descending")
         XCTAssertEqual(queryValue(request, "genreIds"), "g1,g2")
+        XCTAssertEqual(queryValue(request, "personIds"), "p1")
         XCTAssertEqual(queryValue(request, "years"), "1990,1991")
         XCTAssertEqual(queryValue(request, "searchTerm"), "he")
         XCTAssertEqual(queryValue(request, "startIndex"), "48")
@@ -407,6 +409,22 @@ final class FormatBadgeTests: XCTestCase {
         XCTAssertEqual(FormatBadges.badges(for: [stream(.video, width: 1280, height: 720, range: "HDR10"),
                                                   stream(.audio, channels: 2)]), ["HDR10"])
         XCTAssertEqual(FormatBadges.badges(for: []), [])
+    }
+
+    func testItemDecodesPeopleAndWebLinks() async throws {
+        let server = StubServer()
+        server.on("GET", "/Items/m1", json: """
+        {"Id":"m1","Name":"Jungle Book","Type":"Movie",
+         "People":[{"Name":"Sabu","Id":"p1","Role":"Mowgli","Type":"Actor","PrimaryImageTag":"t"},
+                   {"Name":"Zoltan Korda","Id":"p2","Type":"Director"}],
+         "ExternalUrls":[{"Name":"IMDb","Url":"https://www.imdb.com/title/tt0034928"}],
+         "RemoteTrailers":[{"Url":"https://www.youtube.com/watch?v=x"}]}
+        """)
+        let item = try await server.client().item(id: "m1")
+        XCTAssertEqual(item.people, [PersonInfo(id: "p1", name: "Sabu", role: "Mowgli", type: "Actor"),
+                                     PersonInfo(id: "p2", name: "Zoltan Korda", type: "Director")])
+        XCTAssertEqual(item.externalUrls?.first?.name, "IMDb")
+        XCTAssertEqual(item.remoteTrailers, [WebLink(name: nil, url: "https://www.youtube.com/watch?v=x")])
     }
 
     func testItemConveniences() {

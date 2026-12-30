@@ -4,6 +4,8 @@ import SwiftUI
 /// spent on progress and Play. The player window keeps its own black.
 enum BrowserStyle {
     static let ground = Color(red: 0x1b / 255, green: 0x1f / 255, blue: 0x26 / 255)
+    /// Under text over a picture.
+    static let shade = Color(red: 0x0f / 255, green: 0x12 / 255, blue: 0x18 / 255)
     static let card = Color(red: 0x2a / 255, green: 0x2f / 255, blue: 0x38 / 255)
     static let raised = Color(red: 0x26 / 255, green: 0x2b / 255, blue: 0x34 / 255)
     static let line = Color(red: 0x2f / 255, green: 0x35 / 255, blue: 0x3f / 255)

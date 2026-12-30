@@ -2,15 +2,14 @@ import JellyfinKit
 import SwiftUI
 
 /// A series' Download to phone, on its page and in its quick look; it behaves like a film's.
-/// Download to phone queues the next episodes (`SendToPhone.seriesPicks`) and then reads Queued
-/// for phone; pressing that takes them back off the queue. Once the phone has taken them it offers
-/// Download to phone again, for the ones after; On phone when every one it would pick is there.
-/// Shown once the phone has synced, and not when the episodes can't be read. The parent shows
-/// `error`.
+/// Download to Phone queues the next episodes (`SendToPhone.seriesPicks`) and then reads Queued
+/// for Phone; pressing that takes them back off the queue. Once the phone has taken them it offers
+/// Download to Phone again, for the ones after; On Phone when every one it would pick is there.
+/// Shown once the phone has synced, and not when the episodes can't be read.
 struct SendSeriesButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(TitleActions.self) private var actions
     let series: BaseItem
-    @Binding var error: String?
     /// Bumped by the parent to read the queue again (the series page does when a quick look
     /// closes or playback stops: an episode may have been queued or watched meanwhile).
     var reload = 0
@@ -29,13 +28,16 @@ struct SendSeriesButton: View {
         ZStack {
             if let prefs, let episodes, SendToPhone.offersSeries(series, prefs: prefs) {
                 if !SendToPhone.seriesQueued(episodes, prefs: prefs).isEmpty {
-                    ActionButton(title: "Queued for phone", icon: "checkmark") { Task { await press(queue: false) } }
+                    Button("Queued for Phone", systemImage: "checkmark") { Task { await press(queue: false) } }
+                        .actionStyle()
                         .disabled(busy)
                 } else if SendToPhone.seriesPicks(episodes, prefs: prefs).isEmpty {
-                    ActionButton(title: "On phone", icon: "iphone") {}
+                    Button("On Phone", systemImage: "iphone") {}
+                        .actionStyle()
                         .disabled(true)
                 } else {
-                    ActionButton(title: "Download to phone", icon: "iphone") { Task { await press(queue: true) } }
+                    Button("Download to Phone", systemImage: "iphone") { Task { await press(queue: true) } }
+                        .actionStyle()
                         .disabled(busy)
                 }
             }
@@ -91,12 +93,11 @@ struct SendSeriesButton: View {
             }
             presses += 1
             guard current == id else { return }
-            error = nil
             episodes = all
             prefs = updated
         } catch {
             guard current == id else { return }
-            self.error = describe(error)
+            actions.error = describe(error)
         }
     }
 }
