@@ -51,6 +51,7 @@ struct QuickLookView: View {
         .shadow(color: .black.opacity(0.55), radius: 35, y: 20)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { browser.closeQuickLook() }
         .task(id: item.id) {
             next = nil
             guard let client = model.client else { return }
@@ -70,7 +71,7 @@ struct QuickLookView: View {
                 .frame(width: 272, height: 153)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             if let next {
-                Button { browser.openQuickLook(next, in: [item, next]) } label: {
+                Button { browser.openNext(next) } label: {
                     HStack(spacing: 11) {
                         Artwork(url: model.client?.primaryImageURL(for: next, maxHeight: 160), title: "", toneID: next.id)
                             .frame(width: 96, height: 54)
@@ -110,7 +111,8 @@ struct QuickLookView: View {
                     .font(.system(size: 14))
                     .lineSpacing(3)
                     .foregroundStyle(BrowserStyle.text)
-                    .lineLimit(5)
+                    .lineLimit(8)
+                    .help(overview)
                     .padding(.top, 12)
             }
             // Room for the lines before they arrive, or the panel grows under the pointer.
@@ -151,22 +153,30 @@ struct QuickLookView: View {
 
     private var runtime: String? { shown.runtimeMinutes.flatMap { $0 > 0 ? ItemLabels.minutes($0) : nil } }
 
+    /// On one line, or with the phone's under the rest in a narrow window.
     private var buttons: some View {
-        HStack(spacing: 10) {
-            if shown.type?.isPlayable == true {
-                Button(inProgress ? "Resume" : "Play", systemImage: "play.fill") { actions.play(shown, inProgress) }
-                    .actionStyle(primary: true)
-                if inProgress { Button("Start Over") { actions.play(shown, false) }.actionStyle() }
-                let watched = shown.userData?.played == true
-                Button(watched ? "Mark as Unwatched" : "Mark as Watched") { Task { await actions.mark(item, played: !watched) } }
-                    .actionStyle()
-                    .disabled(actions.busy)
-            } else {
-                Button("Open Series") { actions.open(shown) }.actionStyle(primary: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { playButtons; PhoneButton(item: shown) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) { playButtons }
+                PhoneButton(item: shown)
             }
-            PhoneButton(item: shown)
         }
         .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var playButtons: some View {
+        if shown.type?.isPlayable == true {
+            Button(inProgress ? "Resume" : "Play", systemImage: "play.fill") { actions.play(shown, inProgress) }
+                .actionStyle(primary: true)
+            if inProgress { Button("Start Over") { actions.play(shown, false) }.actionStyle() }
+            let watched = shown.userData?.played == true
+            Button(watched ? "Mark as Unwatched" : "Mark as Watched") { Task { await actions.mark(item, played: !watched) } }
+                .actionStyle()
+        } else {
+            Button("Open Series") { actions.open(shown) }.actionStyle(primary: true)
+        }
     }
 }
 

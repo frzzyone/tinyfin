@@ -33,12 +33,16 @@ struct LibraryTabView: View {
         return discovery.visibleRows
     }
 
+    /// A guest star's list is episodes, whose pictures are wide.
+    private var stills: Bool { list != nil && grid?.items.first?.type == .episode }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if let grid {
                 GeometryReader { geo in
-                    let fit = CardGrid(fitting: geo.size.width - 2 * BrowserStyle.sidePadding, minimum: BrowserStyle.posterSize.width, gap: gap)
+                    let fit = CardGrid(fitting: geo.size.width - 2 * BrowserStyle.sidePadding, 
+                                       minimum: stills ? 240 : BrowserStyle.posterSize.width, gap: gap)
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(alignment: .leading, spacing: 30) {
@@ -57,16 +61,18 @@ struct LibraryTabView: View {
                             .padding(.vertical, 8)
                             .padding(.horizontal, BrowserStyle.sidePadding)
                             .padding(.bottom, 24)
+                            .id("top")
                         }
+                        .onChange(of: grid.lists) { _, _ in proxy.scrollTo("top", anchor: .top) }
                         .onChange(of: fit.columns, initial: true) { _, now in columns = now }
                         .onChange(of: browser.selection) { _, selection in
-                            guard let selection, browser.pages.last == page else { return }
+                            guard browser.scrollsToSelection, let selection, browser.pages.last == page else { return }
                             if selection.row != Self.gridID {
-                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(selection.row, anchor: .center) }
+                                scrollToOutline { proxy.scrollTo(selection.row, anchor: .center) }
                                 return
                             }
                             guard grid.items.indices.contains(selection.index) else { return }
-                            withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(grid.items[selection.index].id, anchor: .center) }
+                            scrollToOutline { proxy.scrollTo(grid.items[selection.index].id, anchor: .center) }
                         }
                     }
                 }
@@ -116,12 +122,11 @@ struct LibraryTabView: View {
                   alignment: .leading, spacing: 22) {
             ForEach(Array(grid.items.enumerated()), id: \.element.id) { index, item in
                 let selected = browser.selection == BrowserSelection(row: Self.gridID, index: index) && browser.pages.last == page
-                ItemCard(item: item, shape: .poster, selected: selected, width: fit.width)
+                ItemCard(item: item, shape: stills ? .still : .poster, selected: selected, width: fit.width)
                     .id(item.id)
-                    .onTapGesture { browser.click(item, in: grid.items, openSeries: actions.open) }
-                    .simultaneousGesture(TapGesture(count: 2).onEnded { if item.type != .series { actions.open(item) } })
-                    .titleMenu(item, in: grid.items)
-                    .cardAccessibility { browser.click(item, in: grid.items, openSeries: actions.open) }
+                    .onTapGesture { browser.click(item, in: grid.items, rowID: Self.gridID, openSeries: actions.open) }
+                    .titleMenu(item, in: grid.items, rowID: Self.gridID)
+                    .cardAccessibility { browser.click(item, in: grid.items, rowID: Self.gridID, openSeries: actions.open) }
                     .task { await grid.itemAppeared(item) }
             }
         }

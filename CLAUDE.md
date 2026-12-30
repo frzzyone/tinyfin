@@ -23,7 +23,7 @@ Native macOS, iPhone and Apple TV Jellyfin client with an Infuse-style playback 
 | `Packages/PlayerCore/Sources/PlayerCore/Core` | FFmpeg demuxing, byte sources, audio/subtitle decode. | Linux + macOS + iOS + tvOS |
 | `Packages/PlayerCore/Sources/PlayerCore/Apple` | The engine: sample buffers, renderers, splicing. `#if canImport(AVFoundation)`. | macOS + iOS + tvOS |
 | `App/Shared` | Models and pieces the apps share: `HomeModel`/`BrowserModel`/`LibraryGridModel`/`SeriesModel`, `PlaybackController`, Now Playing, PiP, subtitle layout, the audio session (iPhone and TV), cards and colours. No AppKit or UIKit beyond `#if`. | macOS + iOS + tvOS |
-| `App/macOS` | The Mac app: `BrowserView` (tabs, keys, quick look), player window, menus. | macOS |
+| `App/macOS` | The Mac app: `BrowserView` (tabs, keys, quick look, pages above a tab), `MacControls` (thin AppKit wrappers), `TitleActions` (what buttons and right-click do), player window, menus. | macOS |
 | `App/iOS` | The iPhone app: tabs, detail sheet, landscape touch player (gestures, device volume). | iOS |
 | `App/tvOS` | The Apple TV app: Quick Connect sign-in, focus UI, remote player (`TVRemoteSurface` takes presses and touch-surface swipes), display matching. | tvOS |
 | `App/TopShelf` | The Top Shelf extension; shares the App Group defaults and the Keychain group with the TV app. | tvOS |
@@ -164,9 +164,16 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
 - `screencapture` works once the terminal running Claude has Screen Recording permission (it does
   on this Mac). Capture just the app with `screencapture -x -l <windowID>` (window id from
   `CGWindowListCopyWindowInfo`), and pose the browser with the DEBUG hooks `TJ_BROWSER_TAB`,
-  `TJ_BROWSER_SEARCH`, `TJ_BROWSER_QUICKLOOK=hero|<id>`, `TJ_BROWSER_SELECT=<row>,<index>`, `TJ_BROWSER_SERIES=<title>` (a series' page; `TJ_SERIES_TOP=1` on any device keeps a series page at its top instead of scrolling to the next episode). `TJ_SCRUB=<seconds>` holds the player mid-scrub at that time on any device, to shoot scrub previews (iPhone: a sideways swipe, or the slider with `TJ_SCRUB_SLIDER=1`). `TJ_SERVER` with `TJ_USER` signs a debug build in with an empty password (the demo server), kept in memory and its own defaults so the real sign-in is untouched.
+  `TJ_BROWSER_SEARCH`, `TJ_BROWSER_QUICKLOOK=hero|<id>`, `TJ_BROWSER_SELECT=<row>,<index>`, `TJ_BROWSER_LINK=director|genre|similar` (follows that link of the quick look's title), `TJ_WINDOW=<w>x<h>`, `TJ_BROWSER_SERIES=<title>` (a series' page; `TJ_SERIES_TOP=1` on any device keeps a series page at its top instead of scrolling to the next episode). `TJ_SCRUB=<seconds>` holds the player mid-scrub at that time on any device, to shoot scrub previews (iPhone: a sideways swipe, or the slider with `TJ_SCRUB_SLIDER=1`). `TJ_SERVER` with `TJ_USER` signs a debug build in with an empty password (the demo server), kept in memory and its own defaults so the real sign-in is untouched.
   `TJ_AUTOPLAY=1 TJ_MAC_CHECKS=<file>` drives the player with in-app clicks and keys (pause, full
   screen, S, digits, the end screen) and writes PASS/FAIL lines to the file (`DebugChecks`).
+- With the screen locked `screencapture` fails and no app comes to the front. `TJ_SNAPSHOT=<file.png>`
+  has the Mac app draw its own window to a file 6 s after launch, and `TJ_BROWSER_CHECKS=<file>` presses the
+  browser's keys, tabs, links and cards in-app and writes PASS/FAIL (`BrowserChecks`; use the demo server).
+  Both make the window say it is in front, or it is drawn grey and takes no clicks.
+- The Mac browser takes keys and clicks before SwiftUI (`KeyMonitor`): a card's first click opens the quick
+  look over it, so the second click of a double-click is caught there (`BrowserModel.mouseDown`), and typed
+  letters go through the field's `keyDown` so input methods (Vietnamese, Chinese) can compose.
 - The Apple TV simulator: `xcrun simctl launch "Apple TV 4K (3rd generation)" app.tinyjellyfin.Tinyfin`
   with `SIMCTL_CHILD_` variables. `TJ_SERVER=<address>` connects without typing (then Quick Connect
   shows a code to approve), `TJ_BROWSER_TAB`, `TJ_TV_OPEN=hero|series`, `TJ_AUTOPLAY=1` and `TJ_TV_PANEL=Subtitles` pose it

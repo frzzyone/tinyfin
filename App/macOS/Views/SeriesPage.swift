@@ -20,7 +20,11 @@ struct SeriesPage: View {
     /// The next episode has been outlined; from then on the page follows the outline.
     @State private var opened = false
 
+    /// Counts Returns on the season menu.
+    @State private var seasonOpens = 0
+
     private static let episodesID = "episodes"
+    private static let seasonID = "season"
     private static let topID = "top"
     private let gap: CGFloat = 16
     private var shown: BaseItem { details ?? series }
@@ -31,7 +35,7 @@ struct SeriesPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        header.id(Self.topID)
+                        header(height: HeroSize.height(in: geo.size, least: 392)).id(Self.topID)
                         if let show { episodes(show, fit) }
                     }
                     .padding(.horizontal, BrowserStyle.sidePadding)
@@ -41,13 +45,15 @@ struct SeriesPage: View {
                 .onChange(of: fit.columns, initial: true) { _, now in columns = now; publishRows() }
                 .onChange(of: show?.episodes) { _, _ in publishRows() }
                 .onChange(of: browser.selection) { _, selection in
-                    guard browser.pages.last == page, let selection, selection.row == Self.episodesID,
+                    guard browser.scrollsToSelection, browser.pages.last == page, let selection else { return }
+                    if selection.row == Self.seasonID { scrollToOutline { proxy.scrollTo(Self.topID, anchor: .top) } }
+                    guard selection.row == Self.episodesID,
                           let episodes = show?.episodes, episodes.indices.contains(selection.index) else { return }
                     // The first row sits under the picture: show both.
                     if selection.index < columns {
-                        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(Self.topID, anchor: .top) }
+                        scrollToOutline { proxy.scrollTo(Self.topID, anchor: .top) }
                     } else {
-                        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(episodes[selection.index].id, anchor: .center) }
+                        scrollToOutline { proxy.scrollTo(episodes[selection.index].id, anchor: .center) }
                     }
                 }
             }
@@ -80,10 +86,12 @@ struct SeriesPage: View {
 
     private func publishRows() {
         guard let show, browser.pages.last == page else { return }
-        browser.setRows([(RowLayout(id: Self.episodesID, count: show.episodes.count, columns: columns), show.episodes)], owner: rowsOwner)
+        browser.setRows([(RowLayout(id: Self.seasonID, count: show.seasons.isEmpty ? 0 : 1), []),
+                         (RowLayout(id: Self.episodesID, count: show.episodes.count, columns: columns), show.episodes)],
+                        owner: rowsOwner, actions: [Self.seasonID: { _ in seasonOpens += 1 }])
         guard !opened, let next = show.nextUp, let index = show.episodes.firstIndex(where: { $0.id == next.id }) else { return }
         opened = true
-        if browser.selection == nil { browser.selection = BrowserSelection(row: Self.episodesID, index: index) }
+        if browser.selection == nil { browser.outline(BrowserSelection(row: Self.episodesID, index: index)) }
     }
 
     @ViewBuilder
@@ -91,12 +99,13 @@ struct SeriesPage: View {
         HStack {
             if !show.seasons.isEmpty {
                 PopUp(items: show.seasons.map { .init(id: $0.id, title: $0.displayName, badge: $0.userData?.played == true ? "Watched" : nil) },
-                      selected: show.season?.id, accessibilityLabel: "Season") { id in
+                      selected: show.season?.id, accessibilityLabel: "Season", opens: seasonOpens) { id in
                     guard let season = show.seasons.first(where: { $0.id == id }) else { return }
                     opened = true // picking a season by hand ends the jump to the next episode
                     Task { await show.select(season) }
                 }
                 .fixedSize()
+                .modifier(KeyRing(on: browser.selection?.row == Self.seasonID && browser.pages.last == page))
             }
             Spacer()
             if !show.episodes.isEmpty {
@@ -113,17 +122,16 @@ struct SeriesPage: View {
                 let selected = browser.selection == BrowserSelection(row: Self.episodesID, index: index) && browser.pages.last == page
                 EpisodeCard(episode: episode, width: fit.width, selected: selected) { actions.play(episode, episode.resumePositionSeconds != nil) }
                     .id(episode.id)
-                    .onTapGesture { browser.openQuickLook(episode, in: show.episodes) }
-                    .simultaneousGesture(TapGesture(count: 2).onEnded { actions.open(episode) })
-                    .titleMenu(episode, in: show.episodes)
+                    .onTapGesture { browser.click(episode, in: show.episodes, rowID: Self.episodesID, openSeries: actions.open) }
+                    .titleMenu(episode, in: show.episodes, rowID: Self.episodesID)
                     .cardAccessibility { browser.openQuickLook(episode, in: show.episodes) }
                     .accessibilityAction(named: "Play") { actions.play(episode, episode.resumePositionSeconds != nil) }
             }
         }
     }
 
-    private var header: some View {
-        HeroPicture(item: shown, minHeight: 392) {
+    private func header(height: CGFloat) -> some View {
+        HeroPicture(item: shown, minHeight: height) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(shown.displayName).font(.system(size: 34, weight: .bold)).foregroundStyle(BrowserStyle.text).lineLimit(2)
                 LinkLine(lead: ItemLabels.years(shown) ?? "", links: shown.genreLinks).font(.system(size: 13.5)).padding(.top, 5)
@@ -158,6 +166,11 @@ struct SeriesPage: View {
         if let error = show.markError { actions.error = error; return }
         if played { await actions.unqueueWatched(series) }
         sendReload += 1
+        // Home and the library's grid under this page show it too.
+        if let fresh = try? await model.library?.item(id: series.id) {
+            details = fresh
+            actions.updated(fresh)
+        }
     }
 }
 

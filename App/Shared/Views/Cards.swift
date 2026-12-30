@@ -67,6 +67,7 @@ struct ItemCard: View {
     /// The reader's text size: a card is a poster's width, so its text stops growing at the
     /// largest standard size and takes a second line instead of breaking words.
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String {
         guard inSeries else { return ItemLabels.title(item) }
@@ -145,7 +146,7 @@ struct ItemCard: View {
                 // A hidden shadow still blurs at its full radius on every card, every frame: off
                 // means radius 0 (the iPhone and TV never hover).
                 .shadow(color: .black.opacity(hovering ? 0.5 : 0), radius: hovering ? 12 : 0, y: hovering ? 6 : 0)
-                .scaleEffect(hovering ? 1.04 : 1)
+                .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
                 .animation(.easeOut(duration: 0.15), value: hovering)
             Text(title)
                 .scaledFont(size: BrowserStyle.cardTitleSize, weight: .medium)

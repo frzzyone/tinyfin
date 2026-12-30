@@ -18,6 +18,14 @@ struct PhoneLibraryView: View {
     @State private var genres: [NameGuidPair] = []
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                // Search results start at their top; a library's filters sit in the page, which stays.
+                .onChange(of: grid?.lists) { _, _ in if parentId == nil { proxy.scrollTo("top", anchor: .top) } }
+        }
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if showsHeader { PhoneHeader(title: title) }
@@ -44,6 +52,7 @@ struct PhoneLibraryView: View {
                 }
             }
             .padding(.bottom, 24)
+            .id("top")
         }
         .background(BrowserStyle.ground)
         .scrollDismissesKeyboard(.immediately)

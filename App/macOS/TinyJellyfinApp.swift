@@ -7,7 +7,11 @@ import SwiftUI
 struct TinyJellyfinApp: App {
     @State private var model = AppModel()
 
-    init() { Gamepad.start() }
+    init() {
+        Gamepad.start()
+        // The View menu's tabs are the libraries, not the system's window tabs.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
 
     var body: some Scene {
         WindowGroup("Tinyfin", id: "main") {

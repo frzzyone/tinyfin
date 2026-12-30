@@ -6,20 +6,28 @@ import SwiftUI
 /// the event; false lets it reach the field or whatever else wanted it.
 struct KeyMonitor: NSViewRepresentable {
     let handler: (NSEvent, _ editing: Bool) -> Bool
+    /// Every press of the mouse in the window, before SwiftUI has it; true swallows the click.
+    var mouseDown: (NSEvent) -> Bool = { _ in false }
 
     func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
         view.handler = handler
+        view.mouseDown = mouseDown
         return view
     }
 
     func updateNSView(_ view: MonitorView, context: Context) {
         view.handler = handler
+        view.mouseDown = mouseDown
     }
 
     final class MonitorView: NSView {
         var handler: ((NSEvent, Bool) -> Bool)?
+        var mouseDown: ((NSEvent) -> Bool)?
         private var monitor: Any?
+        private var clicks: Any?
+        /// The press was swallowed: its release goes too.
+        private var swallowing = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -32,10 +40,16 @@ struct KeyMonitor: NSViewRepresentable {
                 let editing = window.firstResponder is NSTextView
                 return self.handler?(event, editing) == true ? nil : event
             }
+            clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+                guard let self, let window = self.window, event.window === window else { return event }
+                if event.type == .leftMouseDown { self.swallowing = self.mouseDown?(event) == true }
+                return self.swallowing ? nil : event
+            }
         }
 
         deinit {
             if let monitor { NSEvent.removeMonitor(monitor) }
+            if let clicks { NSEvent.removeMonitor(clicks) }
         }
     }
 }

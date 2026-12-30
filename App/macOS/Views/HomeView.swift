@@ -9,11 +9,18 @@ struct HomeView: View {
     let onSurprise: () -> Void
 
     var body: some View {
+        GeometryReader { geo in page(heroHeight: HeroSize.height(in: geo.size, least: 350)) }
+        .publishesRows(publishRows)
+        .onChange(of: home.visibleRows) { _, _ in publishRows() }
+        .onChange(of: home.hero) { _, _ in publishRows() }
+    }
+
+    private func page(heroHeight: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     if let hero = home.hero {
-                        HeroView(item: hero, selected: browser.selection == .hero).id("hero")
+                        HeroView(item: hero, height: heroHeight, selected: browser.selection == .hero).id("hero")
                     } else if let error = home.heroError {
                         InlineError(message: error) { Task { await home.load() } }
                     } else if home.isLoading {
@@ -34,12 +41,9 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: browser.selection?.row) { _, row in
-                if let row { withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(row, anchor: .center) } }
+                if let row, browser.scrollsToSelection { scrollToOutline { proxy.scrollTo(row, anchor: .center) } }
             }
         }
-        .publishesRows(publishRows)
-        .onChange(of: home.visibleRows) { _, _ in publishRows() }
-        .onChange(of: home.hero) { _, _ in publishRows() }
     }
 
     private func publishRows() {
@@ -65,6 +69,13 @@ private struct PublishesRows: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onAppear(perform: publish).onChange(of: browser.pages) { _, _ in publish() }
+    }
+}
+
+enum HeroSize {
+    /// Taller in a big window, or the picture is a thin strip; always with a row of titles under it.
+    static func height(in page: CGSize, least: CGFloat) -> CGFloat {
+        max(least, min(page.width * 0.3, page.height * 0.55))
     }
 }
 
@@ -99,14 +110,16 @@ struct HeroPicture<Content: View>: View {
 
 /// Where you left off: backdrop, title, time left, Resume and Start Over.
 struct HeroView: View {
+    @Environment(BrowserModel.self) private var browser
     @Environment(TitleActions.self) private var actions
     let item: BaseItem
+    let height: CGFloat
     let selected: Bool
 
     private var inProgress: Bool { item.resumePositionSeconds != nil }
 
     var body: some View {
-        HeroPicture(item: item, minHeight: 350, selected: selected) {
+        HeroPicture(item: item, minHeight: height, selected: selected) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(inProgress ? "Where you left off" : (item.type == .episode ? "Next up" : "Just added"))
                     .font(.system(size: 13, weight: .medium))
@@ -137,7 +150,8 @@ struct HeroView: View {
             .frame(maxWidth: 560, alignment: .leading)
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
-        .titleMenu(item, in: [item])
+        .onTapGesture { browser.click(item, in: [item], rowID: "hero", openSeries: actions.open) }
+        .titleMenu(item, in: [item], rowID: "hero")
     }
 }
 
@@ -175,12 +189,10 @@ struct RowView: View {
                                 let selected = browser.selection == BrowserSelection(row: row.id, index: index)
                                 ItemCard(item: item, shape: row.shape, selected: selected, width: row.shape == .poster ? posterWidth : nil)
                                     .id(item.id)
-                                    .onTapGesture { browser.click(item, in: row.items, openSeries: actions.open) }
-                                    // Not .onTapGesture(count: 2): beside it, every single click waits out
-                                    // the double-click time. A series' page is already open by the second click.
-                                    .simultaneousGesture(TapGesture(count: 2).onEnded { if item.type != .series { actions.open(item) } })
-                                    .titleMenu(item, in: row.items)
-                                    .cardAccessibility { browser.click(item, in: row.items, openSeries: actions.open) }
+                                    // A double-click plays: `BrowserModel.mouseDown`.
+                                    .onTapGesture { browser.click(item, in: row.items, rowID: row.id, openSeries: actions.open) }
+                                    .titleMenu(item, in: row.items, rowID: row.id)
+                                    .cardAccessibility { browser.click(item, in: row.items, rowID: row.id, openSeries: actions.open) }
                             }
                         }
                         // Room for the hover lift (4% of a 264 pt still is 5.3 pt a side) and the selection outline.
@@ -188,8 +200,8 @@ struct RowView: View {
                     }
                     .padding(-8)
                     .onChange(of: browser.selection) { _, selection in
-                        guard let selection, selection.row == row.id, row.items.indices.contains(selection.index) else { return }
-                        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(row.items[selection.index].id, anchor: .center) }
+                        guard browser.scrollsToSelection, let selection, selection.row == row.id, row.items.indices.contains(selection.index) else { return }
+                        scrollToOutline { proxy.scrollTo(row.items[selection.index].id, anchor: .center) }
                     }
                 }
             }

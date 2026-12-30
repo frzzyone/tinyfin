@@ -32,6 +32,10 @@ load as the user scrolls.
 - **WHEN** the user types "he" with the grid showing
 - **THEN** the grid narrows to titles matching "he" and shows the match count, without the user clicking a search field first
 
+#### Scenario: Results stay while typing on
+- **WHEN** results for "he" are showing and the user types another letter
+- **THEN** they stay until the new results arrive, which start at the top of the page
+
 #### Scenario: Large library
 - **WHEN** a library contains more items than one page
 - **THEN** additional items are loaded as the user scrolls near the end of the grid
@@ -78,6 +82,10 @@ move to the neighbouring title; Esc, or a click outside, SHALL close it.
 - **WHEN** the quick look is open and the user presses →
 - **THEN** the quick look shows the next title in the same row or grid without closing
 
+#### Scenario: Double-click
+- **WHEN** the user double-clicks a film
+- **THEN** it plays, resuming where it stopped
+
 #### Scenario: Next episode
 - **WHEN** the user clicks the next episode in an episode's quick look
 - **THEN** the panel shows that episode, and nothing starts playing
@@ -122,7 +130,8 @@ nothing for SHALL be left out.
 
 ### Requirement: Mac menus
 Right-clicking a title SHALL offer what its quick look does, without opening it. The menu bar SHALL list
-Home, the libraries, Back, Find, Quick Look and Surprise Me with their keys. Typing in the search field
+Home, the libraries, Back, Find, Quick Look and Surprise Me with their keys, and Mark as Watched and Go to
+Series for the title outlined or in the quick look. Typing in the search field
 SHALL NOT trigger any of them.
 
 #### Scenario: Mark from the grid

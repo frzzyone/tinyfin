@@ -24,6 +24,9 @@ struct Segments: NSViewRepresentable {
         control.controlSize = .large
         control.segmentDistribution = equalWidths ? .fillEqually : .fit
         control.refusesFirstResponder = true
+        // Not the accent: amber is for progress and Play. Opaque, as the system picks black or
+        // white text by the colour alone.
+        control.selectedSegmentBezelColor = NSColor(white: 0.36, alpha: 1)
         control.target = context.coordinator
         control.action = #selector(Coordinator.pressed(_:))
         control.setAccessibilityLabel(accessibilityLabel)
@@ -122,14 +125,16 @@ final class SearchFocus {
         field.window?.makeFirstResponder(nil)
     }
 
-    /// Types `text` at the end. Taking focus selects what the field holds, which typing would replace.
-    func type(_ text: String) {
+    /// Types at the end: `text`, then the key itself, which goes through the keyboard's input method
+    /// (Vietnamese "aa" is "â"). Taking focus selects what the field holds, which typing would replace.
+    func type(_ text: String = "", then key: NSEvent) {
         guard let field else { return }
         if field.currentEditor() == nil { take() }
         guard let editor = field.currentEditor() as? NSTextView else { return }
         let end = NSRange(location: (editor.string as NSString).length, length: 0)
         editor.setSelectedRange(end)
-        editor.insertText(text, replacementRange: end)
+        if !text.isEmpty { editor.insertText(text, replacementRange: end) }
+        editor.keyDown(with: key)
     }
 }
 
@@ -174,6 +179,30 @@ struct SearchField: NSViewRepresentable {
     }
 }
 
+/// The bar beside the window's buttons moves the window, as a title bar does.
+struct WindowHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Handle() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Handle: NSView {
+        override func mouseDown(with event: NSEvent) {
+            guard event.clickCount == 2 else { window?.performDrag(with: event); return }
+            // System Settings > Desktop & Dock: what a double-click on a title bar does.
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "None": break
+            case "Minimize": window?.performMiniaturize(nil)
+            default: window?.performZoom(nil)
+            }
+        }
+    }
+}
+
+/// Scrolls to the outline, at once with Reduce Motion on.
+@MainActor
+func scrollToOutline(_ scroll: () -> Void) {
+    withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), scroll)
+}
+
 /// The outline on the control, or the segment, the arrow keys are on.
 struct KeyRing: ViewModifier {
     let on: Bool
@@ -185,10 +214,9 @@ struct KeyRing: ViewModifier {
             if on {
                 GeometryReader { geo in
                     let width = geo.size.width / CGFloat(max(1, of))
-                    Capsule().stroke(BrowserStyle.accent, lineWidth: 3)
-                        .frame(width: width)
-                        .padding(-3)
-                        .offset(x: width * CGFloat(segment))
+                    RoundedRectangle(cornerRadius: 9).stroke(BrowserStyle.accent, lineWidth: 3)
+                        .frame(width: width + 5, height: geo.size.height + 5)
+                        .offset(x: width * CGFloat(segment) - 2.5, y: -2.5)
                 }
                 .allowsHitTesting(false)
             }
@@ -237,6 +265,7 @@ struct BackButton: View {
 /// Links in running text, separated by commas: the system wraps them, shows the hand and reads
 /// them out as links. `BrowserView` opens the ones that are pages.
 struct LinkLine: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var underlines
     /// Plain text before the links ("1942 · 1 h 45 min").
     var lead = ""
     let links: [TitleLink]
@@ -252,6 +281,7 @@ struct LinkLine: View {
             if index > 0 { text += AttributedString(separator) }
             var word = AttributedString(link.text)
             word.link = link.url
+            if underlines { word.underlineStyle = .single }
             text += word
         }
         return text

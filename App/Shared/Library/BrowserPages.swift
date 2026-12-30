@@ -43,6 +43,10 @@ enum BrowserPage: Hashable {
 
     private static let scheme = "tinyfin-page"
 
+    var seriesID: String? {
+        if case .series(let series, _) = self { series.id } else { nil }
+    }
+
     /// The page as a link in running text.
     var url: URL {
         var parts = URLComponents()

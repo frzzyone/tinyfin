@@ -47,6 +47,7 @@ final class SeriesModel {
         do {
             async let next = try? service.nextUp(limit: 1, seriesId: series.id)
             seasons = Self.ordered(try await service.seasons(seriesId: series.id))
+            readWatched()
             nextUp = await next?.first
             error = nil
             if let start = seasons.first(where: { $0.id == seasonId }) ?? seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
@@ -74,8 +75,17 @@ final class SeriesModel {
     /// An episode played or marked: refresh it, the seasons' checks, and what Resume points at.
     func refresh() async {
         if let season { await select(season) }
-        if let fresh = try? await service.seasons(seriesId: series.id) { seasons = Self.ordered(fresh) }
+        if let fresh = try? await service.seasons(seriesId: series.id) { seasons = Self.ordered(fresh); readWatched() }
         nextUp = (try? await service.nextUp(limit: 1, seriesId: series.id))?.first ?? nextUp
+    }
+
+    /// From the seasons (Specials aside): a series reached by a link says nothing about itself, and
+    /// playing the last episode completes one.
+    private func readWatched() {
+        let numbered = seasons.filter { $0.indexNumber != 0 }
+        let counted = numbered.isEmpty ? seasons : numbered
+        guard !counted.isEmpty, counted.allSatisfy({ $0.userData != nil }) else { return }
+        watched = counted.allSatisfy { $0.userData?.played == true }
     }
 
     func mark(_ played: Bool) async {

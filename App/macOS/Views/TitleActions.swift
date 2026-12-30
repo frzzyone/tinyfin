@@ -18,6 +18,9 @@ final class TitleActions {
     /// A series opens its page, anything else plays.
     @ObservationIgnored var open: (BaseItem) -> Void = { _ in }
     @ObservationIgnored var updated: (BaseItem) -> Void = { _ in }
+    /// The action asked for last. Each waits for the one before: none is dropped, and two don't
+    /// write the phone's queue at once.
+    @ObservationIgnored private var last: Task<Void, Never>?
 
     func refresh() async {
         if let fresh = try? await client?.customPreferences(id: SendToPhone.recordId) { prefs = fresh }
@@ -57,11 +60,17 @@ final class TitleActions {
         }
     }
 
-    private func run(_ work: (JellyfinClient) async throws -> Void) async {
-        guard !busy, let client else { return }
-        busy = true
-        defer { busy = false }
-        do { try await work(client) } catch { self.error = describe(error) }
+    private func run(_ work: @escaping @MainActor (JellyfinClient) async throws -> Void) async {
+        guard let client else { return }
+        let before = last
+        let task = Task {
+            await before?.value
+            busy = true
+            defer { busy = false }
+            do { try await work(client) } catch { self.error = describe(error) }
+        }
+        last = task
+        await task.value
     }
 }
 
@@ -71,7 +80,8 @@ enum TitleMenuEntry: Equatable {
     case markWatched, markUnwatched
     case sendToPhone, unqueue, onPhone
 
-    static func entries(for item: BaseItem, prefs: [String: String]) -> [[TitleMenuEntry]] {
+    /// `inSeries`: the series whose page is showing, which needs no way to itself.
+    static func entries(for item: BaseItem, prefs: [String: String], inSeries: String? = nil) -> [[TitleMenuEntry]] {
         let inProgress = item.resumePositionSeconds != nil
         var groups: [[TitleMenuEntry]] = []
         if item.type?.isPlayable == true {
@@ -79,7 +89,7 @@ enum TitleMenuEntry: Equatable {
         } else {
             groups.append([.open])
         }
-        if item.type == .episode, item.seriesId != nil { groups.append([.goToSeries]) }
+        if item.type == .episode, let series = item.seriesId, series != inSeries { groups.append([.goToSeries]) }
         var state: [TitleMenuEntry] = [item.userData?.played == true ? .markUnwatched : .markWatched]
         if SendToPhone.offers(item, prefs: prefs) {
             state.append(SendToPhone.isOnPhone(item.id, in: prefs) ? .onPhone
@@ -97,14 +107,16 @@ private struct TitleMenu: ViewModifier {
     @Environment(BrowserModel.self) private var browser
     let item: BaseItem
     let row: [BaseItem]
+    let rowID: String?
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            let groups = TitleMenuEntry.entries(for: item, prefs: actions.prefs)
+            let groups = TitleMenuEntry.entries(for: item, prefs: actions.prefs, inSeries: browser.pages.last?.seriesID)
             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                 if index > 0 { Divider() }
                 ForEach(group, id: \.self) { button($0) }
             }
+            .modifier(MenuIcons())
         }
     }
 
@@ -115,18 +127,29 @@ private struct TitleMenu: ViewModifier {
         case .play: Button("Play", systemImage: "play.fill") { actions.play(item, false) }
         case .startOver: Button("Start Over", systemImage: "arrow.counterclockwise") { actions.play(item, false) }
         case .open: Button("Open", systemImage: "chevron.right") { actions.open(item) }
-        case .quickLook: Button("Quick Look", systemImage: "eye") { browser.openQuickLook(item, in: row) }
+        case .quickLook: Button("Quick Look", systemImage: "eye") {
+                browser.point(at: item, in: row, rowID: rowID)
+                browser.openQuickLook(item, in: row)
+            }
         case .goToSeries: Button("Go to Series", systemImage: "tv") { if let page = item.seriesPage { browser.open(page) } }
         case .markWatched: Button("Mark as Watched", systemImage: "checkmark.circle") { mark(true) }
         case .markUnwatched: Button("Mark as Unwatched", systemImage: "circle") { mark(false) }
         case .sendToPhone: Button("Download to Phone", systemImage: "iphone") { send(true) }
-        case .unqueue: Button("Queued for Phone", systemImage: "checkmark") { send(false) }
+        // Checked while it waits for the phone; choosing it again takes it off.
+        case .unqueue: Toggle("Download to Phone", isOn: Binding(get: { true }, set: { _ in send(false) }))
         case .onPhone: Button("On Phone", systemImage: "iphone") {}.disabled(true)
         }
     }
 
     private func mark(_ played: Bool) { Task { await actions.mark(item, played: played) } }
     private func send(_ queued: Bool) { Task { await actions.sendToPhone(item, queued: queued) } }
+}
+
+/// Menus had no icons before macOS 26.
+private struct MenuIcons: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) { content } else { content.labelStyle(.titleOnly) }
+    }
 }
 
 extension BaseItem {
@@ -137,5 +160,8 @@ extension BaseItem {
 }
 
 extension View {
-    func titleMenu(_ item: BaseItem, in row: [BaseItem]) -> some View { modifier(TitleMenu(item: item, row: row)) }
+    /// `rowID`: the keyboard row the card is in, for the outline to follow a quick look opened here.
+    func titleMenu(_ item: BaseItem, in row: [BaseItem], rowID: String? = nil) -> some View {
+        modifier(TitleMenu(item: item, row: row, rowID: rowID))
+    }
 }

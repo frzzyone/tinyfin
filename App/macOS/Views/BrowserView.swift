@@ -74,8 +74,9 @@ struct BrowserView: View {
         // The page draws its own outline and takes the arrows, Return and Space itself. With the
         // Mac's keyboard navigation on, the system's ring sat on Home and no key moved it away.
         .focusEffectDisabled()
-        .background(KeyMonitor(handler: handle))
-        .onChange(of: browser.pages) { _, _ in search.leave() }
+        .background(KeyMonitor(handler: handle, mouseDown: handleMouseDown))
+        // A page opened takes the keys. One left because of typing leaves them with the field.
+        .onChange(of: browser.pages) { was, now in if now.count > was.count { search.leave() } }
         .onChange(of: model.player.status) { was, now in
             // The player stopped: positions on the server changed, so the hero and the rows follow.
             guard now == .idle || now == .ended, was != .idle, let playedID = lastPlayedID else { return }
@@ -96,7 +97,11 @@ struct BrowserView: View {
             actions.client = client
             actions.play = play
             actions.open = open
-            actions.updated = update
+            actions.updated = { item in
+                update(item)
+                // Off Continue watching, and on to the next one, as after playing.
+                Task { await home?.refreshProgress() }
+            }
             let loader = Loader { try await client.libraries() }
             libraries = loader
             let home = HomeModel(service: client)
@@ -148,7 +153,11 @@ struct BrowserView: View {
         if let size = env["TJ_WINDOW"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             search.field?.window?.setContentSize(NSSize(width: size[0], height: size[1]))
         }
+        if let file = env["TJ_BROWSER_CHECKS"] {
+            await BrowserChecks(browser: browser, search: search, client: client, out: URL(fileURLWithPath: file)).run()
+        }
         if let file = env["TJ_SNAPSHOT"] {
+            if let window = search.field?.window { BrowserChecks.pretendInFront(window) }
             try? await Task.sleep(for: .seconds(6))
             WindowSnapshot.write(search.field?.window, to: file)
         }
@@ -180,8 +189,8 @@ struct BrowserView: View {
                     ForEach(Array((1...tabTitles.count).reversed()), id: \.self) { tabs(showing: $0) }
                 }
                 if case .failed(let message)? = libraries?.state {
+                    Text("Libraries didn't load").font(.system(size: 13)).foregroundStyle(BrowserStyle.muted).help(message)
                     Button("Retry") { Task { await libraries?.load() } }
-                        .help("Libraries didn't load: \(message)")
                 }
             }
             .layoutPriority(1)
@@ -195,6 +204,7 @@ struct BrowserView: View {
         .padding(.horizontal, BrowserStyle.sidePadding)
         .padding(.top, 8)
         .padding(.bottom, 12)
+        .background(WindowHandle())
     }
 
     private func tabs(showing count: Int) -> some View {
@@ -202,14 +212,14 @@ struct BrowserView: View {
         let keyed = browser.selection?.row == BrowserModel.tabsRow
         return HStack(spacing: 8) {
             Segments(labels: Array(tabTitles.prefix(count)), selected: current.flatMap { $0 < count ? $0 : nil },
-                     accessibilityLabel: "Libraries") { go(toTab: $0 + 1) }
+                     accessibilityLabel: "Libraries") { go(toTab: $0 + 1, keyed: false) }
                 .fixedSize()
                 .modifier(KeyRing(on: keyed && (current ?? 0) < count))
             if count < tabTitles.count {
                 let hidden = current.flatMap { $0 >= count ? $0 : nil }
                 Menu(hidden.map { tabTitles[$0] } ?? "More") {
                     ForEach(count..<tabTitles.count, id: \.self) { index in
-                        Toggle(tabTitles[index], isOn: Binding(get: { index == current }, set: { _ in go(toTab: index + 1) }))
+                        Toggle(tabTitles[index], isOn: Binding(get: { index == current }, set: { _ in go(toTab: index + 1, keyed: false) }))
                     }
                 }
                 .menuStyle(.button)
@@ -236,11 +246,17 @@ struct BrowserView: View {
     }
 
     private var menu: BrowserMenu {
-        BrowserMenu(tabs: tabTitles, canGoBack: !browser.pages.isEmpty,
+        let title = browser.quickLook ?? browser.selectedItem?.item
+        let series = title?.type == .episode ? title?.seriesPage : nil
+        return BrowserMenu(tabs: tabTitles, canGoBack: !browser.pages.isEmpty,
                     canQuickLook: browser.quickLook != nil || browser.selectedItem != nil,
                     onHome: browser.tab == .home && browser.pages.isEmpty && browser.searchText.isEmpty,
-                    selectTab: go(toTab:), back: { browser.goBack() }, find: search.take,
-                    quickLook: toggleQuickLook, surprise: surprise)
+                    watched: title.map { $0.userData?.played == true },
+                    canGoToSeries: series != nil && series?.seriesID != browser.pages.last?.seriesID,
+                    selectTab: { go(toTab: $0, keyed: false) }, back: { browser.goBack() }, find: search.take,
+                    quickLook: toggleQuickLook, surprise: surprise,
+                    mark: { played in if let title { Task { await actions.mark(title, played: played) } } },
+                    goToSeries: { if let series { browser.open(series) } })
     }
 
     // MARK: Pages
@@ -292,9 +308,16 @@ struct BrowserView: View {
     }
 
     /// ⌘1, … and a click on a tab, the one showing too: it leads back from search and any page above.
-    private func go(toTab number: Int) {
+    private func go(toTab number: Int, keyed: Bool = true) {
         clearSearch()
-        browser.selectTab(number: number)
+        browser.selectTab(number: number, keyed: keyed)
+    }
+
+    /// The second click of a double-click plays the title; a series' page is already open.
+    private func handleMouseDown(_ event: NSEvent) -> Bool {
+        guard let item = browser.mouseDown(clickCount: event.clickCount) else { return false }
+        if item.type != .series { open(item) }
+        return true
     }
 
     private func toggleQuickLook() {
@@ -342,7 +365,13 @@ struct BrowserView: View {
             browser.selectTab(offset: event.isPageUp ? -1 : 1)
             return true
         }
+        // A word being composed (Vietnamese, Chinese …) keeps every key, Space and Esc too.
+        if editing, let editor = search.field?.currentEditor() as? NSTextView, editor.hasMarkedText() {
+            editor.keyDown(with: event)
+            return true
+        }
         if event.modifierFlags.contains(.command) {
+            if event.charactersIgnoringModifiers == "[" { return browser.goBack() }
             if event.charactersIgnoringModifiers == "f" { search.take(); return true }
             if let digit = event.charactersIgnoringModifiers.flatMap(Int.init), (1...9).contains(digit) {
                 go(toTab: digit)
@@ -351,10 +380,10 @@ struct BrowserView: View {
             return false
         }
         // S then another letter straight away was the start of a word: search for it instead.
-        if !editing, let at = surpriseKeyAt, Date().timeIntervalSince(at) < 0.6, let text = event.typedText {
+        if !editing, let at = surpriseKeyAt, Date().timeIntervalSince(at) < 0.6, let text = event.typedText, text != "s" {
             surpriseKeyAt = nil
             browser.closeQuickLook()
-            search.type("s" + text)
+            search.type("s", then: event)
             return true
         }
         if event.isEscape {
@@ -362,7 +391,8 @@ struct BrowserView: View {
             else if editing { clearSearch() }
             else if browser.goBack() {}
             else if !browser.searchText.isEmpty { clearSearch() }
-            else { browser.selection = nil }
+            else if browser.selection != nil { browser.selection = nil }
+            else { return event.window?.styleMask.contains(.fullScreen) != true } // the system's: leave full screen
             return true
         }
         if editing {
@@ -374,23 +404,33 @@ struct BrowserView: View {
                 return true
             }
             if !browser.searchText.isEmpty { return false }
+            // Return in the empty field only leaves it.
+            if event.isReturn { search.leave(); return true }
         }
+        let surprises = browser.searchText.isEmpty && browser.tab == .home && browser.pages.isEmpty
         if browser.quickLook != nil {
             if event.isLeftArrow { browser.stepQuickLook(forward: false); return true }
             if event.isRightArrow { browser.stepQuickLook(forward: true); return true }
             if event.isReturn { if let item = browser.quickLook { open(item) }; return true }
             if event.isSpace { browser.closeQuickLook(); return true }
-            return false
+            guard let text = event.typedText else { return false }
+            // Another surprise, or a search over the page.
+            if text == "s", surprises { surprise() } else { browser.closeQuickLook(); search.type(then: event) }
+            return true
         }
         if event.isUpArrow { browser.move(.up); return true }
         if event.isDownArrow { browser.move(.down); return true }
-        if event.isLeftArrow { browser.move(.left); return true }
-        if event.isRightArrow { browser.move(.right); return true }
+        if event.isLeftArrow || event.isRightArrow {
+            browser.move(event.isLeftArrow ? .left : .right)
+            // Along the tabs over search results: the tab shows, not the results.
+            if browser.selection?.row == BrowserModel.tabsRow, !browser.searchText.isEmpty { clearSearch() }
+            return true
+        }
         if (event.isReturn || event.isSpace) && browser.activateSelection() { return true }
         if event.isReturn {
             if browser.selection?.row == BrowserModel.tabsRow {
                 // On the tabs under a page or search: back to the tab. On the tab itself: into it.
-                if !browser.pages.isEmpty, let index = browser.tabs.firstIndex(of: browser.tab) { go(toTab: index + 1) }
+                if !browser.pages.isEmpty || !browser.searchText.isEmpty, let index = browser.tabs.firstIndex(of: browser.tab) { go(toTab: index + 1) }
                 else { browser.move(.down) }
                 return true
             }
@@ -404,8 +444,8 @@ struct BrowserView: View {
         }
         // Printable characters start a search; S on Home is Surprise me.
         guard let text = event.typedText else { return false }
-        if text == "s", browser.searchText.isEmpty, browser.tab == .home, browser.pages.isEmpty { surpriseKeyAt = Date(); surprise(); return true }
-        search.type(text)
+        if text == "s", surprises { surpriseKeyAt = Date(); surprise(); return true }
+        search.type(then: event)
         return true
     }
 }

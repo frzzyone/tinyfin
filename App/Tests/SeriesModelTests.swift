@@ -52,6 +52,22 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertNotNil(model.error)
     }
 
+    /// Reached by a link, the series says nothing about itself: its seasons do.
+    func testWatchedComesFromTheSeasons() async {
+        service.seasonList = ["s0", "s1", "s2"].enumerated().map { index, id in
+            var season = item(id, type: .season)
+            season.indexNumber = index
+            season.userData = UserItemData(played: index == 1)
+            return season
+        }
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        XCTAssertFalse(model.watched)
+        service.seasonList[2].userData = UserItemData(played: true)
+        await model.refresh()
+        XCTAssertTrue(model.watched, "Specials don't count")
+    }
+
     func testSpecialsComeLast() async {
         var specials = item("s0", type: .season)
         specials.indexNumber = 0

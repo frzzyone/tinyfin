@@ -68,6 +68,11 @@ final class LibraryGridModel {
     private(set) var searchTerm = ""
     @ObservationIgnored private let fetch: (ItemQuery) async throws -> ItemsResult
     @ObservationIgnored private var generation = 0
+    /// The titles showing belong to the filter, genre or search before this one: they stay until
+    /// the new ones arrive, so the page doesn't blink empty at every pause in typing.
+    @ObservationIgnored private var replacing = false
+    /// Goes up when another filter's, genre's or search's titles arrive: the page starts at its top.
+    private(set) var lists = 0
 
     init(parentId: String?, filter: LibraryFilter = .unwatched, fetch: @escaping (ItemQuery) async throws -> ItemsResult) {
         self.parentId = parentId
@@ -75,7 +80,7 @@ final class LibraryGridModel {
         self.fetch = fetch
     }
 
-    var hasMore: Bool { total.map { items.count < $0 } ?? true }
+    var hasMore: Bool { replacing || total.map { items.count < $0 } ?? true }
 
     /// The query behind the grid, from the current filter, genre and search.
     static func query(parentId: String?, filter: LibraryFilter, genreId: String?, searchTerm: String,
@@ -102,7 +107,7 @@ final class LibraryGridModel {
     }
 
     var query: ItemQuery {
-        Self.query(parentId: parentId, filter: filter, genreId: genreId, searchTerm: searchTerm, startIndex: items.count)
+        Self.query(parentId: parentId, filter: filter, genreId: genreId, searchTerm: searchTerm, startIndex: replacing ? 0 : items.count)
     }
 
     func loadMore() async {
@@ -113,12 +118,20 @@ final class LibraryGridModel {
         do {
             let page = try await fetch(query)
             guard generation == self.generation else { return }
-            items += page.items
+            items = replacing ? page.items : items + page.items
+            if replacing { lists += 1 }
+            replacing = false
             total = page.totalRecordCount ?? items.count
             error = nil
         } catch is CancellationError {
         } catch {
-            guard generation == self.generation else { return }
+            guard generation == self.generation, !Task.isCancelled else { return }
+            if replacing {
+                // The last search's titles under this one's error would be a lie.
+                items = []
+                total = nil
+                replacing = false
+            }
             self.error = describe(error)
         }
     }
@@ -148,7 +161,9 @@ final class LibraryGridModel {
 
     func apply(searchTerm: String) async {
         let trimmed = searchTerm.trimmingCharacters(in: .whitespaces)
-        guard trimmed != self.searchTerm else { return }
+        // `replacing`: the same words again after their request was cancelled by a letter typed and
+        // taken back; they still have to be asked for.
+        guard trimmed != self.searchTerm || replacing else { return }
         self.searchTerm = trimmed
         await restart()
     }
@@ -160,8 +175,7 @@ final class LibraryGridModel {
 
     private func restart() async {
         generation += 1
-        items = []
-        total = nil
+        replacing = true
         error = nil
         isLoading = false
         await loadMore()

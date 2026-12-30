@@ -226,6 +226,79 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertFalse(model.stepQuickLook(forward: true))
     }
 
+    private func home(_ row: [BaseItem]) -> BrowserModel {
+        let model = BrowserModel()
+        model.setRows([(RowLayout(id: "filters", count: 5), []), (RowLayout(id: "grid", count: row.count, columns: 2), row)], owner: "home")
+        return model
+    }
+
+    /// Return on the filters would change the page, not open the first result.
+    func testDownFromNothingStartsOnTheFirstTitle() {
+        let model = home([item("a"), item("b")])
+        model.move(.down)
+        XCTAssertEqual(model.selection, BrowserSelection(row: "grid", index: 0))
+        model.move(.up)
+        XCTAssertEqual(model.selection?.row, "filters", "the filters are above")
+        let empty = home([])
+        empty.move(.down)
+        XCTAssertEqual(empty.selection?.row, "filters", "nothing else to reach")
+    }
+
+    func testAClickMovesTheOutlineWithoutScrolling() {
+        let row = [item("a"), item("b"), item("c")]
+        let model = home(row)
+        model.move(.down)
+        XCTAssertTrue(model.scrollsToSelection)
+        model.click(row[2], in: row, rowID: "grid") { _ in }
+        XCTAssertEqual(model.selection, BrowserSelection(row: "grid", index: 2))
+        XCTAssertFalse(model.scrollsToSelection, "the card is under the pointer")
+        // A link from its quick look, and back: that card again, not the one the keys left.
+        model.open(.titles(.genre(id: "g", name: "G")))
+        XCTAssertNil(model.selection)
+        model.goBack()
+        model.setRows([(RowLayout(id: "grid", count: 3, columns: 2), row)], owner: "home")
+        XCTAssertEqual(model.selection, BrowserSelection(row: "grid", index: 2))
+        XCTAssertTrue(model.scrollsToSelection)
+    }
+
+    func testAClickedTabIsNotOutlined() {
+        let model = home([item("a")])
+        model.tabs = [.home, .library("m")]
+        model.move(.down)
+        model.selectTab(number: 2, keyed: false)
+        XCTAssertEqual(model.tab, .library("m"))
+        XCTAssertNil(model.selection)
+        model.selectTab(number: 1)
+        XCTAssertEqual(model.selection?.row, BrowserModel.tabsRow, "⌘1 outlines it")
+    }
+
+    /// The first click opens the quick look over the card, so the second never reaches it.
+    func testTheSecondClickBelongsToTheTitleTheFirstOpened() {
+        let row = [item("a"), item("b")]
+        let model = home(row)
+        XCTAssertNil(model.mouseDown(clickCount: 1))
+        model.click(row[1], in: row, rowID: "grid") { _ in }
+        XCTAssertEqual(model.mouseDown(clickCount: 2)?.id, "b")
+        XCTAssertNil(model.mouseDown(clickCount: 2), "once")
+        model.click(row[1], in: row, rowID: "grid") { _ in }
+        XCTAssertNil(model.mouseDown(clickCount: 1), "a click somewhere else is its own")
+        XCTAssertNil(model.mouseDown(clickCount: 2))
+    }
+
+    func testNextEpisodeGoesAlongTheRowWhenItIsThere() {
+        let row = [item("e1", type: .episode), item("e2", type: .episode), item("e3", type: .episode)]
+        let model = home(row)
+        model.click(row[0], in: row, rowID: "grid") { _ in }
+        model.openNext(row[1])
+        XCTAssertEqual(model.quickLook?.id, "e2")
+        XCTAssertEqual(model.selection?.index, 1)
+        XCTAssertTrue(model.stepQuickLook(forward: true), "the row goes on")
+        model.openNext(item("e4", type: .episode))
+        XCTAssertEqual(model.quickLook?.id, "e4")
+        XCTAssertTrue(model.stepQuickLook(forward: false))
+        XCTAssertEqual(model.quickLook?.id, "e3")
+    }
+
     func testGridFiltersRestartPagingAndDropStaleResponses() async {
         let service = FakeLibraryService()
         let all = (0..<130).map { item("i\($0)") }

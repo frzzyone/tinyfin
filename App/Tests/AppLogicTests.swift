@@ -152,6 +152,48 @@ final class AppLogicTests: XCTestCase {
         XCTAssertFalse(grid.hasMore)
     }
 
+    /// Typing used to empty the page at every pause, which blinked and dropped the outline.
+    func testAnotherSearchKeepsTheTitlesUntilTheNewOnesArrive() async {
+        var shownDuringFetch: [[String]] = []
+        var starts: [Int] = []
+        var grid: LibraryGridModel!
+        grid = LibraryGridModel(parentId: nil) { query in
+            await MainActor.run {
+                shownDuringFetch.append(grid.items.map(\.id))
+                starts.append(query.startIndex)
+            }
+            if query.searchTerm == "bad" { throw URLError(.cannotConnectToHost) }
+            return ItemsResult(items: [BaseItem(id: query.searchTerm ?? "", name: "x", type: .movie)], totalRecordCount: 1, startIndex: 0)
+        }
+        await grid.apply(searchTerm: "a")
+        await grid.apply(searchTerm: "ab")
+        XCTAssertEqual(shownDuringFetch, [[], ["a"]])
+        XCTAssertEqual(starts, [0, 0], "a new list starts at its first page")
+        XCTAssertEqual(grid.items.map(\.id), ["ab"])
+        XCTAssertEqual(grid.lists, 2)
+        await grid.apply(searchTerm: "bad")
+        XCTAssertEqual(grid.items, [], "not the last search's titles under this one's error")
+        XCTAssertNotNil(grid.error)
+    }
+
+    /// "the" → "then" → "the" within the typing pause: the first request was cancelled, so the
+    /// same words have to be asked for again.
+    func testTheSameSearchAfterACancelledRequestLoads() async {
+        var calls = 0
+        let grid = LibraryGridModel(parentId: nil) { _ in
+            let call = await MainActor.run { calls += 1; return calls }
+            if call == 1 { try await Task.sleep(for: .seconds(30)) }
+            return ItemsResult(items: [BaseItem(id: "the", name: "x", type: .movie)], totalRecordCount: 1, startIndex: 0)
+        }
+        let first = Task { await grid.apply(searchTerm: "the") }
+        while calls == 0 { await Task.yield() }
+        first.cancel()
+        await first.value
+        XCTAssertNil(grid.error)
+        await grid.apply(searchTerm: "the")
+        XCTAssertEqual(grid.items.map(\.id), ["the"])
+    }
+
     func testCapabilitiesMapping() {
         let caps = PlaybackCapabilities(EngineCapabilities(av1: true, hevc: true, hdr: true, dolbyVision: false))
         XCTAssertTrue(caps.av1)

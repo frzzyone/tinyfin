@@ -101,6 +101,12 @@ final class BrowserModel {
         }
     }
     var selection: BrowserSelection?
+    /// Whether the page scrolls to the outline as it changes: after a key, not after a click,
+    /// which is on a title already in sight.
+    @ObservationIgnored private(set) var scrollsToSelection = true
+    /// The title the last mouse click opened, for the second click of a double-click: by then the
+    /// quick look or the series' page lies over the card.
+    @ObservationIgnored private var clicked: BaseItem?
     /// The pages opened above the tab, the one showing last (the Mac's; its navigation stack
     /// writes this too). Going back outlines the title that was outlined when the page opened.
     var pages: [BrowserPage] = [] {
@@ -161,8 +167,14 @@ final class BrowserModel {
         }
         if let wanted = restoring, layouts.contains(where: { $0.id == wanted.row && $0.count > wanted.index }) {
             restoring = nil
-            if selection == nil { selection = wanted }
+            if selection == nil { outline(wanted) }
         }
+    }
+
+    /// Outlines a title and brings it into view.
+    func outline(_ wanted: BrowserSelection?) {
+        scrollsToSelection = true
+        selection = wanted
     }
 
     /// The page `owner` is going away; its rows go with it unless another page has replaced them.
@@ -171,11 +183,14 @@ final class BrowserModel {
         setRows([], owner: owner)
     }
 
-    /// Arrow keys. From nothing, ↓ starts on the page, not the tabs; ↑ from the top row reaches
-    /// the tabs, and landing on the tabs row switches the tab at once.
+    /// Arrow keys. From nothing, ↓ starts on the page's first title, not the tabs or the filters
+    /// (Return would change the page); ↑ from the top row reaches the tabs, and landing on the tabs
+    /// row switches the tab at once.
     func move(_ direction: MoveDirection) {
+        scrollsToSelection = true
         let wasOnTabs = selection?.row == Self.tabsRow
-        selection = SelectionMath.move(selection, direction, rows: selection == nil ? pageRows : rows)
+        let titles = pageRows.filter { itemsByRow[$0.id]?.isEmpty == false }
+        selection = SelectionMath.move(selection, direction, rows: selection != nil ? rows : titles.isEmpty ? pageRows : titles)
         // Reaching the tabs from the page lands on the tab showing, whatever column it came from.
         if selection?.row == Self.tabsRow, !wasOnTabs, let current = tabs.firstIndex(of: tab) { selection?.index = current }
         if let selection, selection.row == Self.tabsRow, tabs.indices.contains(selection.index) {
@@ -191,12 +206,13 @@ final class BrowserModel {
     }
 
     /// ⌘1, ⌘2, … and a click on a tab; the current one leads back from the pages above it.
-    func selectTab(number: Int) {
+    /// Only a key outlines the tabs: after a click the outline would be in the way.
+    func selectTab(number: Int, keyed: Bool = true) {
         guard tabs.indices.contains(number - 1) else { return }
         pages = []
         restoring = nil
         tab = tabs[number - 1]
-        selection = BrowserSelection(row: Self.tabsRow, index: number - 1)
+        outline(keyed ? BrowserSelection(row: Self.tabsRow, index: number - 1) : nil)
     }
 
     /// The tab before or after this one: Page Up and Page Down, a game controller's shoulder buttons.
@@ -216,9 +232,36 @@ final class BrowserModel {
         quickLookRow = row
     }
 
-    /// A click on a card: a series opens its page, anything else the quick look.
-    func click(_ item: BaseItem, in row: [BaseItem], openSeries: (BaseItem) -> Void) {
+    /// A click on a card: a series opens its page, anything else the quick look. The outline goes
+    /// to the card (`rowID`), so the keys, and Back, carry on from there.
+    func click(_ item: BaseItem, in row: [BaseItem], rowID: String? = nil, openSeries: (BaseItem) -> Void) {
+        point(at: item, in: row, rowID: rowID)
+        clicked = item
         if item.type == .series { openSeries(item) } else { openQuickLook(item, in: row) }
+    }
+
+    /// The pointer chose this card: outlines it where it is.
+    func point(at item: BaseItem, in row: [BaseItem], rowID: String?) {
+        guard let rowID, let index = row.firstIndex(where: { $0.id == item.id }) else { return }
+        scrollsToSelection = false
+        selection = BrowserSelection(row: rowID, index: index)
+    }
+
+    /// Every press of the mouse, before it reaches the page. The title whose double-click this
+    /// completes: the press is spent on it, not on whatever the first click opened over it.
+    func mouseDown(clickCount: Int) -> BaseItem? {
+        defer { clicked = nil }
+        return clickCount == 2 ? clicked : nil
+    }
+
+    /// The quick look's Next Episode: along the row when it is the next title there.
+    func openNext(_ next: BaseItem) {
+        guard let current = quickLook else { return }
+        if SelectionMath.neighbour(of: current.id, in: quickLookRow, forward: true)?.id == next.id {
+            stepQuickLook(forward: true)
+        } else {
+            openQuickLook(next, in: [current, next])
+        }
     }
 
     func closeQuickLook() {
@@ -234,7 +277,7 @@ final class BrowserModel {
         quickLook = next
         // The outline follows, so closing the quick look leaves it on the title last seen.
         if let selection, let index = itemsByRow[selection.row]?.firstIndex(where: { $0.id == next.id }) {
-            self.selection = BrowserSelection(row: selection.row, index: index)
+            outline(BrowserSelection(row: selection.row, index: index))
         }
         return true
     }
