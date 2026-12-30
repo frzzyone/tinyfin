@@ -95,10 +95,10 @@ struct PhoneTabsView: View {
         // Before Home loads, so an unreachable server costs one short check rather than a
         // timeout per row.
         await model.reachability.check()
-        let home = HomeModel(service: library) { [model] in model.offlineHome }
-        self.home = home
+        let rowsModel = HomeModel(service: library) { [model] in model.offlineHome }
+        home = rowsModel
         async let libs: Void = loadLibraries()
-        await home.load()
+        await rowsModel.load()
         await libs
         #if DEBUG
         // Screenshot hooks (simctl launch with SIMCTL_CHILD_…): TJ_BROWSER_TAB=<library name>|Search,
@@ -107,7 +107,7 @@ struct PhoneTabsView: View {
         // TJ_BROWSER_LINK=director|genre|similar follows that link of the title.
         let env = ProcessInfo.processInfo.environment
         if let name = env["TJ_BROWSER_TAB"] { tab = libraries.first { $0.displayName == name }?.id ?? name.lowercased() }
-        if env["TJ_BROWSER_QUICKLOOK"] == "hero", let hero = home.hero { browser.openQuickLook(hero, in: [hero]) }
+        if env["TJ_BROWSER_QUICKLOOK"] == "hero", let hero = rowsModel.hero { browser.openQuickLook(hero, in: [hero]) }
         else if let title = env["TJ_BROWSER_QUICKLOOK"] {
             var query = ItemQuery(limit: 1)
             query.searchTerm = title
@@ -132,7 +132,7 @@ struct PhoneTabsView: View {
                 }
                 if let page = link.flatMap({ BrowserPage(url: $0.url) }) { open(page) }
             }
-        } else if env["TJ_AUTOPLAY"] != nil, let hero = home.hero { play(hero, resume: true) }
+        } else if env["TJ_AUTOPLAY"] != nil, let hero = rowsModel.hero { play(hero, resume: true) }
         #endif
     }
 
