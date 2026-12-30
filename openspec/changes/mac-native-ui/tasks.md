@@ -8,4 +8,4 @@
 - [x] 1.6 Person, genre and similar pages
 - [x] 1.7 Series page: top picture, season menu, episode grid
 - [x] 1.8 UI/UX review, findings fixed
-- [ ] 1.9 Tried by the user on their Mac
+- [x] 1.9 Tried by the user on their Mac
