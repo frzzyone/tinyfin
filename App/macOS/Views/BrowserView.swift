@@ -125,14 +125,14 @@ struct BrowserView: View {
         }
         let loader = Loader { try await client.libraries() }
         libraries = loader
-        let home = HomeModel(service: client)
-        self.home = home
+        let rowsModel = HomeModel(service: client)
+        home = rowsModel
         async let libs: Void = loader.load()
-        async let rows: Void = home.load()
+        async let rows: Void = rowsModel.load()
         async let queue: Void = actions.refresh()
         _ = await (libs, rows, queue)
         #if DEBUG
-        await pose(client, libraries: loader.state.value ?? [], home: home)
+        await pose(client, libraries: loader.state.value ?? [], home: rowsModel)
         #endif
     }
 
