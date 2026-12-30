@@ -414,7 +414,8 @@ final class EngineTests: XCTestCase {
         _ = await waitFor(3) { false }   // let the reader run past every event first
         XCTAssertNil(engine.subtitleBitmap(at: 1.5), "nothing selected")
         engine.selectEmbeddedSubtitle(trackId: pgs.id)
-        let decoded = await waitFor(8) { engine.subtitleBitmap(at: 4.5) != nil }
+        // The first event alone also covers 4.5 until the clear after it is read: wait for both.
+        let decoded = await waitFor(8) { engine.subtitleBitmap(at: 4.5) != nil && engine.subtitleBitmap(at: 3.5) == nil }
         XCTAssertTrue(decoded, engine.debugSummary)
         XCTAssertEqual(engine.subtitleBitmap(at: 1.5)?.pieces.first?.width, 40)
         XCTAssertNil(engine.subtitleBitmap(at: 3.5))
