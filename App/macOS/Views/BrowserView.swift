@@ -25,7 +25,43 @@ struct BrowserView: View {
     /// When S last asked for a surprise: a letter straight after turns it into a search for "s…".
     @State private var surpriseKeyAt: Date?
 
+    // In three steps: as one expression it took Xcode 16 too long to type-check.
     var body: some View {
+        dressed
+        // A page opened takes the keys. One left because of typing leaves them with the field.
+        .onChange(of: browser.pages) { was, now in if now.count > was.count { search.leave() } }
+        .onChange(of: model.player.status) { was, now in playerChanged(from: was, to: now) }
+        .onChange(of: libraries?.state.value?.map(\.id)) { _, ids in
+            browser.tabs = [.home] + (ids ?? []).map { BrowserTab.library($0) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // The phone may have synced meanwhile.
+            Task { await actions.refresh() }
+        }
+        .task { await start() }
+    }
+
+    /// The page with what it hands down, its alert and its keyboard.
+    private var dressed: some View {
+        layers
+        .environment(browser)
+        .environment(actions)
+        .environment(\.openURL, OpenURLAction { url in follow(url) })
+        .focusedSceneValue(\.browserMenu, menu)
+        .alert("That didn't work", isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(actions.error ?? "")
+        }
+        .preferredColorScheme(.dark)
+        // The page draws its own outline and takes the arrows, Return and Space itself. With the
+        // Mac's keyboard navigation on, the system's ring sat on Home and no key moved it away.
+        .focusEffectDisabled()
+        .background(KeyMonitor(handler: handle, mouseDown: handleMouseDown))
+    }
+
+    /// The bar, the page under it and the quick look over both.
+    private var layers: some View {
         VStack(spacing: 0) {
             topBar
             NavigationStack(path: Bindable(browser).pages) {
@@ -44,76 +80,60 @@ struct BrowserView: View {
             }
         }
         .background(BrowserStyle.ground.ignoresSafeArea())
-        .overlay {
-            if let item = browser.quickLook {
-                ZStack {
-                    // The page stays as bright as it was; a click on it closes the panel.
-                    Color.clear.contentShape(Rectangle()).ignoresSafeArea()
-                        .onTapGesture { browser.closeQuickLook() }
-                        .accessibilityHidden(true)
-                    QuickLookView(item: item).padding(24)
-                }
-                .transition(.opacity)
-            }
-        }
+        .overlay { quickLook }
         .animation(.easeOut(duration: 0.12), value: browser.quickLook == nil)
-        .environment(browser)
-        .environment(actions)
-        .environment(\.openURL, OpenURLAction { url in
-            guard let page = BrowserPage(url: url) else { return .systemAction }
-            browser.open(page)
-            return .handled
-        })
-        .focusedSceneValue(\.browserMenu, menu)
-        .alert("That didn't work", isPresented: Binding(get: { actions.error != nil }, set: { if !$0 { actions.error = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(actions.error ?? "")
-        }
-        .preferredColorScheme(.dark)
-        // The page draws its own outline and takes the arrows, Return and Space itself. With the
-        // Mac's keyboard navigation on, the system's ring sat on Home and no key moved it away.
-        .focusEffectDisabled()
-        .background(KeyMonitor(handler: handle, mouseDown: handleMouseDown))
-        // A page opened takes the keys. One left because of typing leaves them with the field.
-        .onChange(of: browser.pages) { was, now in if now.count > was.count { search.leave() } }
-        .onChange(of: model.player.status) { was, now in
-            // The player stopped: positions on the server changed, so the hero and the rows follow.
-            guard now == .idle || now == .ended, was != .idle, let playedID = lastPlayedID else { return }
-            Task {
-                await home?.refreshProgress()
-                if let client = model.client, let fresh = try? await client.item(id: playedID) { update(fresh) }
+    }
+
+    @ViewBuilder
+    private var quickLook: some View {
+        if let item = browser.quickLook {
+            ZStack {
+                // The page stays as bright as it was; a click on it closes the panel.
+                Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                    .onTapGesture { browser.closeQuickLook() }
+                    .accessibilityHidden(true)
+                QuickLookView(item: item).padding(24)
             }
+            .transition(.opacity)
         }
-        .onChange(of: libraries?.state.value?.map(\.id)) { _, ids in
-            browser.tabs = [.home] + (ids ?? []).map { BrowserTab.library($0) }
+    }
+
+    private func follow(_ url: URL) -> OpenURLAction.Result {
+        guard let page = BrowserPage(url: url) else { return .systemAction }
+        browser.open(page)
+        return .handled
+    }
+
+    /// The player stopped: positions on the server changed, so the hero and the rows follow.
+    private func playerChanged(from was: PlayerStatus, to now: PlayerStatus) {
+        guard now == .idle || now == .ended, was != .idle, let playedID = lastPlayedID else { return }
+        Task {
+            await home?.refreshProgress()
+            if let client = model.client, let fresh = try? await client.item(id: playedID) { update(fresh) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            // The phone may have synced meanwhile.
-            Task { await actions.refresh() }
+    }
+
+    private func start() async {
+        guard let client = model.client else { return }
+        actions.client = client
+        actions.play = play
+        actions.open = open
+        actions.updated = { item in
+            update(item)
+            // Off Continue watching, and on to the next one, as after playing.
+            Task { await home?.refreshProgress() }
         }
-        .task {
-            guard let client = model.client else { return }
-            actions.client = client
-            actions.play = play
-            actions.open = open
-            actions.updated = { item in
-                update(item)
-                // Off Continue watching, and on to the next one, as after playing.
-                Task { await home?.refreshProgress() }
-            }
-            let loader = Loader { try await client.libraries() }
-            libraries = loader
-            let home = HomeModel(service: client)
-            self.home = home
-            async let libs: Void = loader.load()
-            async let rows: Void = home.load()
-            async let queue: Void = actions.refresh()
-            _ = await (libs, rows, queue)
-            #if DEBUG
-            await pose(client, libraries: loader.state.value ?? [], home: home)
-            #endif
-        }
+        let loader = Loader { try await client.libraries() }
+        libraries = loader
+        let home = HomeModel(service: client)
+        self.home = home
+        async let libs: Void = loader.load()
+        async let rows: Void = home.load()
+        async let queue: Void = actions.refresh()
+        _ = await (libs, rows, queue)
+        #if DEBUG
+        await pose(client, libraries: loader.state.value ?? [], home: home)
+        #endif
     }
 
     #if DEBUG
