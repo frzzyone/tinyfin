@@ -35,13 +35,13 @@ protocol DownloadServer: ProgressServer {
     func customPreferences(id: String) async throws -> [String: String]
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws
     /// The subtitle language in the user's Jellyfin profile, if set.
-    func subtitleLanguagePreference() async throws -> String?
+    func subtitlePreferences() async throws -> SubtitlePreferences
     /// When the user last watched any episode of the series (Jellyfin's date text), if ever.
     func seriesLastPlayedDate(seriesId: String) async throws -> String?
 }
 
 extension DownloadServer {
-    func subtitleLanguagePreference() async throws -> String? { nil }
+    func subtitlePreferences() async throws -> SubtitlePreferences { SubtitlePreferences() }
     func seriesLastPlayedDate(seriesId: String) async throws -> String? { nil }
 }
 
@@ -118,7 +118,13 @@ final class Downloads {
     /// The service the player uses for a finished download, with the newer of the card's position
     /// and the phone's own (kept on the record, so it outlasts sending it to the server).
     func playbackService(for item: BaseItem) -> LocalPlaybackService? {
-        guard let record = record(item.id), record.isDone else { return nil }
+        guard var record = record(item.id), record.isDone else { return nil }
+        // The subtitle settings as they are now, not as they were when it was downloaded.
+        if let source = record.source {
+            record.item.mediaSources![0].defaultSubtitleStreamIndex = SubtitleSelection.offlineTrack(
+                for: source, preferences: SubtitlePreferences(language: store.subtitleLanguage, mode: store.subtitleMode),
+                isCopy: record.isCopy)?.index
+        }
         let watched = { (data: UserItemData?) in data?.lastPlayedDate.flatMap(ProgressQueue.date) ?? .distantPast }
         let userData = watched(item.userData) > watched(record.item.userData) ? item.userData : record.item.userData
         return LocalPlaybackService(record: record, folder: store.folder(record.id), userData: userData) { [weak self] id, position, stopped in
@@ -694,7 +700,14 @@ final class Downloads {
         guard !syncing, let server = server() else { return }
         syncing = true
         defer { syncing = false }
-        do { store.subtitleLanguage = try await server.subtitleLanguagePreference() } catch {}   // offline: keep the last one
+        let generation = accountGeneration
+        // Offline: keep the last ones. Signed out meanwhile: these were the previous user's.
+        if let preferences = try? await server.subtitlePreferences(), generation == accountGeneration {
+            // Another language: its tracks didn't come with the downloads, so ask for them now.
+            if (preferences.language ?? "") != (store.subtitleLanguage ?? "") { subtitlesAsked = [] }
+            store.subtitleLanguage = preferences.language
+            store.subtitleMode = preferences.mode
+        }
         pruneSubtitles()
         let settled = await queue.flush(to: server)
         await refreshProgress(server)
@@ -786,7 +799,7 @@ struct JellyfinDownloadServer: DownloadServer {
     }
     func resumeItems(limit: Int) async throws -> [BaseItem] { try await client.resumeItems(limit: limit, withMediaSources: true) }
     func endEncoding(playSessionId: String) async throws { try await client.endEncoding(playSessionId: playSessionId) }
-    func subtitleLanguagePreference() async throws -> String? { try await client.subtitleLanguagePreference() }
+    func subtitlePreferences() async throws -> SubtitlePreferences { try await client.subtitlePreferences() }
     func seriesLastPlayedDate(seriesId: String) async throws -> String? { try await client.seriesLastPlayedDate(seriesId: seriesId) }
     func customPreferences(id: String) async throws -> [String: String] { try await client.customPreferences(id: id) }
     func setCustomPreferences(_ preferences: [String: String], id: String) async throws {

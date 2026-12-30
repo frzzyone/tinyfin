@@ -616,6 +616,72 @@ final class PlaybackControllerTests: XCTestCase {
         controller.stop()
     }
 
+    /// The iPhone's rule; `sdh` is added to the film's English (2), Spanish picture (3) and French (4) tracks.
+    private func filmWithSDH(_ language: String, defaultSubtitle: Int) -> BaseItem {
+        var item = movie(defaultSubtitle: defaultSubtitle)
+        var sdh = MediaStream(type: .subtitle, index: 6, codec: "subrip")
+        sdh.language = language
+        sdh.title = "SDH"
+        sdh.isTextSubtitleStream = true
+        item.mediaSources![0].mediaStreams!.append(sdh)
+        return item
+    }
+
+    /// Jellyfin remembers the track reported for a title: the app's own swap isn't the user's choice.
+    func testTheServerHearsOfItsOwnPickUntilTheUserChooses() async {
+        for (choice, expected) in [(nil, 2), (6, 6), (4, 4)] as [(Int?, Int)] {
+            let controller = makeController()
+            XCTAssertFalse(controller.prefersSDH, "the iPhone's rule only")
+            controller.prefersSDH = true
+            let service = FakeService(item: filmWithSDH("eng", defaultSubtitle: 2))
+            controller.start(item: service.item, resume: false, service: service)
+            _ = await eventually { controller.selectedSubtitle == 6 }
+            XCTAssertEqual(controller.selectedSubtitle, 6)
+            if let choice { controller.selectSubtitle(choice) }
+            controller.stop()
+            let told = await eventually { !service.stoppedSubtitles.isEmpty }
+            XCTAssertTrue(told)
+            XCTAssertEqual(service.stoppedSubtitles, [expected])
+        }
+    }
+
+    func testTheIPhoneStartsOnTheSDHTrack() async {
+        for (prefers, expected) in [(true, 6), (false, 2)] {
+            let controller = makeController()
+            controller.prefersSDH = prefers
+            prefs.setPreferredQualityId(QualityPreset.original.id, server: URL(string: "https://jf.test")!)
+            let service = FakeService(item: filmWithSDH("eng", defaultSubtitle: 2))
+            controller.start(item: service.item, resume: false, service: service)
+            let started = await eventually { controller.session != nil }
+            XCTAssertTrue(started)
+            XCTAssertEqual(controller.selectedSubtitle, expected)
+            XCTAssertEqual(engines.last!.embeddedSubtitle, expected)
+            // The user's own choice stands.
+            controller.selectSubtitle(2)
+            XCTAssertEqual(controller.selectedSubtitle, 2)
+            controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+            _ = await eventually { controller.session?.quality.id == "720p-4" && !controller.isSwitching }
+            XCTAssertEqual(controller.selectedSubtitle, 2)
+            controller.stop()
+        }
+    }
+
+    func testAnSDHTrackReplacesThePictureTheServerWouldBurnIn() async {
+        let controller = makeController()
+        controller.prefersSDH = true
+        let service = FakeService(item: filmWithSDH("spa", defaultSubtitle: 3))
+        service.serverDefaultBurnIn = 3
+        service.nextMethod = .transcode
+        controller.start(item: service.item, resume: false, service: service)
+        let fetched = await eventually { service.recorded.contains("subtitle:6") }
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(controller.selectedSubtitle, 6)
+        XCTAssertNil(controller.session?.burnInSubtitle)
+        XCTAssertEqual(service.resolveCalls.map(\.subtitle), [nil, -1], "asked again with nothing burnt in")
+        XCTAssertFalse(service.recorded.contains("sup:3"))
+        controller.stop()
+    }
+
     /// Without an extracted copy the server would extract the track first, for minutes: the app
     /// burns it in instead.
     func testPictureSubtitleTheServerHasNotExtractedIsBurnedIn() async {

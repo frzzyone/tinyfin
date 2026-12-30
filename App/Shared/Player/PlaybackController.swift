@@ -114,6 +114,15 @@ final class PlaybackController {
     @ObservationIgnored private var service: PlaybackService?
     @ObservationIgnored var progressInterval: TimeInterval = 10
     @ObservationIgnored var switchTimeout: TimeInterval = 20
+    /// Start on the SDH track when there is one in the language picked: the iPhone's rule.
+    #if os(iOS)
+    @ObservationIgnored var prefersSDH = true
+    #else
+    @ObservationIgnored var prefersSDH = false
+    #endif
+    /// The server's pick while its SDH track is shown instead by the app's own rule. Reported in its
+    /// place: Jellyfin remembers a title's track, and would start the Mac and the TV on it too.
+    @ObservationIgnored private var pickReplacedBySDH: Int?
     @ObservationIgnored private var mediaSource: MediaSourceInfo?
     @ObservationIgnored private var lastKnownPosition: Double = 0
     @ObservationIgnored private var wantsToPlay = false
@@ -213,7 +222,11 @@ final class PlaybackController {
                                                          subtitleStreamIndex: carry.map { $0.burnIn ?? -1 },
                                                          audioStreamIndex: carry?.audio)
             let serverBurnIn = stream.burnedInSubtitle
-            if carry == nil, let burnt = serverBurnIn, !pictureFileMissing.contains(burnt) {
+            // The track selected once playing: the carried one, or the server's default for the user.
+            let starting = carry == nil ? startingSubtitle(stream) : nil
+            let firstSubtitle = carry != nil ? carry?.subtitle : starting?.shown
+            if carry == nil { pickReplacedBySDH = starting?.pick == starting?.shown ? nil : starting?.pick }
+            if carry == nil, let burnt = serverBurnIn, burnt != firstSubtitle || !pictureFileMissing.contains(burnt) {
                 // The server's default picture subtitle would be burnt in. Ask again without it (no
                 // transcode has started yet) and draw it from the server's extracted copy.
                 stream = try await service.resolveStream(itemId: item.id, quality: quality, capabilities: capabilities,
@@ -242,13 +255,10 @@ final class PlaybackController {
             engine.speed = speed
             engine.onEvent = { [weak self] event in self?.handle(event) }
             self.engine = engine
-            // The track selected once playing, worked out now so a Direct Play stream decodes it from the start.
-            let firstSubtitle: Int? = carry != nil ? carry?.subtitle
-                : (serverBurnIn.flatMap { index in stream.mediaSource.subtitleStreams.first { $0.index == index } }
-                   ?? SubtitleSelection.defaultTrack(for: stream.mediaSource))?.index
             try await engine.prepare(source: MediaSource(url: stream.url, headers: service.streamHeaders,
                                                          timelineOffset: stream.timelineOffset,
                                                          audioTrack: stream.playMethod == .directPlay ? audio : nil,
+                                                         // Told now, so a Direct Play stream decodes it from the start.
                                                          pictureSubtitle: embeddedPicture(firstSubtitle, stream.playMethod)),
                                      startAt: start)
             try Task.checkCancellation()
@@ -274,7 +284,7 @@ final class PlaybackController {
             PlayerLog.engine("Controller: server's default subtitle \(stream.mediaSource.defaultSubtitleStreamIndex.map(String.init) ?? "none"), burnt in \(stream.burnedInSubtitle.map(String.init) ?? "none")")
             // The carried track, or the server's default for the user's preferences. A picture track it
             // burns in is already in the stream, so selecting it starts no second stream.
-            if let firstSubtitle { selectSubtitle(firstSubtitle) }
+            if let firstSubtitle { showSubtitle(firstSubtitle) }
         } catch is CancellationError {
             Self.endEncoding(unadopted, service)
         } catch {
@@ -284,6 +294,15 @@ final class PlaybackController {
             status = .failed(describe(error))
             engine?.stop()
         }
+    }
+
+    /// The server's pick for the user's preferences (the picture track it burns in, or its default),
+    /// and the track to show: that one, or the SDH one beside it on the iPhone.
+    private func startingSubtitle(_ stream: ResolvedStream) -> (pick: Int, shown: Int)? {
+        let source = stream.mediaSource
+        let burnt = stream.burnedInSubtitle.flatMap { index in source.subtitleStreams.first { $0.index == index } }
+        guard let pick = burnt ?? SubtitleSelection.defaultTrack(for: source) else { return nil }
+        return (pick.index, (prefersSDH ? SubtitleSelection.preferringSDH(pick, in: source) : pick).index)
     }
 
     /// Stops playback (window closed or a new item started): reports the stop and ends any
@@ -633,6 +652,11 @@ final class PlaybackController {
     }
 
     func selectSubtitle(_ index: Int?) {
+        pickReplacedBySDH = nil   // the user's own choice, which the server hears about
+        showSubtitle(index)
+    }
+
+    private func showSubtitle(_ index: Int?) {
         guard let session else { return }
         selectedSubtitle = index
         let fromFile = session.playMethod == .directPlay && subtitleOptions.first { $0.id == index }?.isExternal == false
@@ -878,7 +902,7 @@ final class PlaybackController {
     private func report(for session: PlaybackSession, position: Double) -> PlaybackReport {
         PlaybackReport(itemId: session.itemId, mediaSourceId: session.mediaSourceId, playSessionId: session.playSessionId,
                        positionSeconds: position, isPaused: !wantsToPlay, playMethod: session.playMethod,
-                       subtitleStreamIndex: selectedSubtitle)
+                       subtitleStreamIndex: pickReplacedBySDH ?? selectedSubtitle)
     }
 
     enum ReportKind { case start, progress }

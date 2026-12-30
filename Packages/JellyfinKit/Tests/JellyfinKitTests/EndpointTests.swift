@@ -115,16 +115,16 @@ final class CustomPreferencesTests: XCTestCase {
         XCTAssertNil(unwatched)
     }
 
-    func testSubtitleLanguagePreference() async throws {
+    func testSubtitlePreferences() async throws {
         let server = StubServer()
         server.on("GET", "/Users/user1", json: #"{"Id":"user1","Name":"x","Configuration":{"SubtitleLanguagePreference":"vie","SubtitleMode":"Default"}}"#)
-        let preferred = try await server.client().subtitleLanguagePreference()
-        XCTAssertEqual(preferred, "vie")
+        let preferred = try await server.client().subtitlePreferences()
+        XCTAssertEqual(preferred, SubtitlePreferences(language: "vie", mode: .default))
 
         let unset = StubServer()
         unset.on("GET", "/Users/user1", json: #"{"Id":"user1","Name":"x","Configuration":{"SubtitleLanguagePreference":""}}"#)
-        let none = try await unset.client().subtitleLanguagePreference()
-        XCTAssertNil(none)
+        let none = try await unset.client().subtitlePreferences()
+        XCTAssertEqual(none, SubtitlePreferences())
     }
 }
 

@@ -37,7 +37,9 @@ final class SubtitleLanguagesTests: XCTestCase {
             return stream
         }
         XCTAssertTrue(track(nil, flag: true).isForHearingImpaired)
-        XCTAssertFalse(track("SDH", flag: false).isForHearingImpaired, "the server's flag wins")
+        XCTAssertTrue(track("SDH", flag: false).isForHearingImpaired, "Jellyfin sends false when the file doesn't mark it")
+        XCTAssertFalse(track("English (Non-SDH)", flag: false).isForHearingImpaired)
+        XCTAssertFalse(track("English", flag: false).isForHearingImpaired)
         XCTAssertTrue(track("English SDH").isForHearingImpaired)
         XCTAssertTrue(track(nil, display: "English - CC - SUBRIP").isForHearingImpaired)
         XCTAssertTrue(track("For the Hearing Impaired").isForHearingImpaired)

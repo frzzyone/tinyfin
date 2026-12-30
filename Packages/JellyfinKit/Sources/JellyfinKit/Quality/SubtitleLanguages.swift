@@ -19,6 +19,8 @@ public enum SubtitleLanguages {
         }
         if let preference = jellyfinPreference?.lowercased(), !preference.isEmpty {
             codes.insert(preference)
+            // Jellyfin has a few regional ones ("pt-br"): the language's own codes count too.
+            if preference.contains("-") { codes.formUnion(Self.codes(preferredLanguages: [preference], jellyfinPreference: nil)) }
             if let terminology = bibliographic.first(where: { $0.value == preference })?.key { codes.insert(terminology) }
             if let bibliographic = bibliographic[preference] { codes.insert(bibliographic) }
         }

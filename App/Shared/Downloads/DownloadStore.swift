@@ -113,6 +113,12 @@ final class DownloadStore {
         set { try? (newValue ?? "").write(to: root.appendingPathComponent("subtitle-language"), atomically: true, encoding: .utf8) }
     }
 
+    /// The subtitle mode there, likewise (nil before the first sync that kept it).
+    var subtitleMode: SubtitlePreferences.Mode? {
+        get { (try? String(contentsOf: root.appendingPathComponent("subtitle-mode"), encoding: .utf8)).flatMap(SubtitlePreferences.Mode.init) }
+        set { try? (newValue?.rawValue ?? "").write(to: root.appendingPathComponent("subtitle-mode"), atomically: true, encoding: .utf8) }
+    }
+
     /// Picks of Downloads for you the user deleted, not to be picked again.
     var dismissed: Set<String> {
         get { (try? decoder.decode(Set<String>.self, from: Data(contentsOf: root.appendingPathComponent("dismissed.json")))) ?? [] }

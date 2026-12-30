@@ -265,6 +265,79 @@ final class SubtitleSelectionTests: XCTestCase {
         XCTAssertEqual(SubtitleSelection.defaultTrack(for: source)?.index, 4)
     }
 
+    private func track(_ index: Int, _ language: String?, title: String? = nil, forced: Bool = false, isDefault: Bool = false,
+                       external: Bool = false, codec: String = "subrip") -> MediaStream {
+        var stream = MediaStream(type: .subtitle, index: index, codec: codec)
+        stream.language = language
+        stream.title = title
+        stream.isForced = forced
+        stream.isDefault = isDefault
+        stream.isExternal = external
+        stream.isHearingImpaired = false   // as Jellyfin sends it
+        return stream
+    }
+
+    private func source(_ subtitles: [MediaStream], audio: String? = "eng", serverDefault: Int? = nil) throws -> MediaSourceInfo {
+        var source = try JSONCoding.decoder.decode(MediaSourceInfo.self, from: Data("{}".utf8))
+        var sound = MediaStream(type: .audio, index: 1, codec: "aac")
+        sound.language = audio
+        source.mediaStreams = [sound] + subtitles
+        source.defaultAudioStreamIndex = 1
+        source.defaultSubtitleStreamIndex = serverDefault
+        return source
+    }
+
+    func testSDHTakesThePlaceOfTheNormalTrackInItsLanguage() throws {
+        let english = track(2, "eng"), forced = track(3, "eng", forced: true), spanish = track(4, "spa", title: "Spanish SDH")
+        let sdh = track(5, "eng", title: "English (SDH)"), french = track(6, "fre"), frenchSDH = track(7, "fra", title: "SDH")
+        let all = try source([english, forced, spanish, sdh, french, frenchSDH])
+        XCTAssertEqual(SubtitleSelection.preferringSDH(english, in: all).index, 5)
+        XCTAssertEqual(SubtitleSelection.preferringSDH(french, in: all).index, 7, "fre and fra are one language")
+        XCTAssertEqual(SubtitleSelection.preferringSDH(forced, in: all).index, 3, "forced lines only: stays")
+        XCTAssertEqual(SubtitleSelection.preferringSDH(sdh, in: all).index, 5)
+        XCTAssertEqual(SubtitleSelection.preferringSDH(english, in: try source([english, spanish])).index, 2, "none in English")
+        let unknown = track(8, "und")
+        XCTAssertEqual(SubtitleSelection.preferringSDH(unknown, in: try source([unknown, track(9, "und", title: "SDH")])).index, 8)
+    }
+
+    func testSDHNeverSwapsTextForPictures() throws {
+        let text = track(2, "eng"), picture = track(3, "eng", codec: "pgssub")
+        let pictureSDH = track(4, "eng", title: "SDH", codec: "pgssub"), textSDH = track(5, "eng", title: "SDH")
+        XCTAssertEqual(SubtitleSelection.preferringSDH(text, in: try source([text, pictureSDH])).index, 2)
+        XCTAssertEqual(SubtitleSelection.preferringSDH(picture, in: try source([picture, pictureSDH])).index, 4)
+        XCTAssertEqual(SubtitleSelection.preferringSDH(picture, in: try source([picture, pictureSDH, textSDH])).index, 5)
+    }
+
+    func testOfflinePickFollowsEachSubtitleMode() throws {
+        let tracks = [track(2, "spa", isDefault: true), track(3, "eng", forced: true), track(4, "eng")]
+        func pick(_ mode: SubtitlePreferences.Mode?, _ language: String? = "eng", in tracks: [MediaStream], audio: String? = "eng",
+                  serverDefault: Int? = nil, isCopy: Bool = false) throws -> Int? {
+            SubtitleSelection.offlineTrack(for: try source(tracks, audio: audio, serverDefault: serverDefault),
+                                           preferences: SubtitlePreferences(language: language, mode: mode), isCopy: isCopy)?.index
+        }
+        XCTAssertEqual(try pick(.always, in: tracks), 4)
+        XCTAssertEqual(try pick(.always, in: [tracks[0], tracks[1]]), 3, "no full English track: the forced one")
+        XCTAssertNil(try pick(.always, "vie", in: tracks))
+        XCTAssertEqual(try pick(.always, nil, in: tracks), 2, "no language set: any, the file's default first")
+        XCTAssertEqual(try pick(.always, "pt-br", in: [track(2, "eng"), track(3, "por"), track(4, "pt-br")]), 4)
+        XCTAssertEqual(try pick(.always, "pt-br", in: [track(2, "eng"), track(3, "por")]), 3)
+        XCTAssertEqual(try pick(.onlyForced, in: tracks), 3)
+        XCTAssertEqual(try pick(.onlyForced, "vie", in: [track(2, "und", forced: true)]), 2)
+        XCTAssertNil(try pick(.off, in: tracks, serverDefault: 4))
+        XCTAssertEqual(try pick(.smart, in: tracks), 3, "English sound: forced lines only")
+        XCTAssertEqual(try pick(.smart, in: [tracks[0], tracks[2]], audio: "jpn"), 4)
+        XCTAssertEqual(try pick(.default, in: tracks), 2)
+        XCTAssertEqual(try pick(.default, in: [track(2, "eng"), track(3, "spa", external: true)]), 3)
+        XCTAssertEqual(try pick(nil, in: tracks, serverDefault: 3), 3, "settings not known yet: the pick it came with")
+        // Beside a server copy every track is a file, which doesn't make it an external one.
+        let beside = [track(2, "spa", external: true), track(3, "eng", external: true)]
+        XCTAssertNil(try pick(.default, in: beside, isCopy: true))
+        XCTAssertEqual(try pick(.default, in: beside, serverDefault: 3, isCopy: true), 3)
+        XCTAssertEqual(try pick(.default, in: beside + [track(4, "eng", forced: true, external: true)], serverDefault: 3, isCopy: true), 3,
+                       "the full track picked at the download, not the forced one")
+        XCTAssertEqual(try pick(.always, in: beside, isCopy: true), 3)
+    }
+
     func testNoRecommendationMeansOff() throws {
         let source = try JSONCoding.decoder.decode(MediaSourceInfo.self, from: Data(#"{"DefaultSubtitleStreamIndex":-1}"#.utf8))
         XCTAssertNil(SubtitleSelection.defaultTrack(for: source))

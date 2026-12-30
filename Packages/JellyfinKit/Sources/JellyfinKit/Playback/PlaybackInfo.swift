@@ -180,4 +180,82 @@ public enum SubtitleSelection {
         guard let index = source.defaultSubtitleStreamIndex, index >= 0 else { return nil }
         return source.subtitleStreams.first { $0.index == index }
     }
+
+    /// The SDH track to show instead of `track`: same language, neither forced. `track` itself when
+    /// it is forced or SDH already, or there is no such track. A text track is never swapped for a
+    /// picture one, which a transcode can only show once the server has extracted it.
+    public static func preferringSDH(_ track: MediaStream, in source: MediaSourceInfo) -> MediaStream {
+        guard track.isForced != true, !track.isForHearingImpaired, let language = track.language, !language.isEmpty,
+              !isUndefined(language) else { return track }
+        let codes = SubtitleLanguages.codes(preferredLanguages: [], jellyfinPreference: language)
+        let sdh = source.subtitleStreams.filter {
+            $0.isForHearingImpaired && $0.isForced != true && codes.contains($0.language?.lowercased() ?? "")
+        }
+        return sdh.first { !$0.isImageSubtitle } ?? (track.isImageSubtitle ? sdh.first : nil) ?? track
+    }
+
+    /// The track Jellyfin would pick for `preferences`, worked out without it, for a download
+    /// (`MediaStreamSelector.GetDefaultSubtitleStreamIndex` in the server). `isCopy`: a server copy,
+    /// whose tracks are all files beside it, so "external" says nothing about the original. The
+    /// source's own default stands when the mode isn't known.
+    public static func offlineTrack(for source: MediaSourceInfo, preferences: SubtitlePreferences, isCopy: Bool) -> MediaStream? {
+        guard let mode = preferences.mode else { return defaultTrack(for: source) }
+        let preferred = preferences.language?.lowercased() ?? ""
+        let languages = SubtitleLanguages.codes(preferredLanguages: [], jellyfinPreference: preferred)
+        func matches(_ stream: MediaStream) -> Bool {
+            languages.isEmpty || languages.contains(stream.language?.lowercased() ?? "")
+        }
+        func isExternal(_ stream: MediaStream) -> Bool { !isCopy && stream.isExternal == true }
+        func isForced(_ stream: MediaStream) -> Bool { stream.isForced == true }
+        // The server's order, most wanted first; ties keep the file's.
+        func rank(_ stream: MediaStream) -> [Int] {
+            [isExternal(stream), stream.isDefault == true, !isForced(stream) && matches(stream), matches(stream),
+             stream.language?.lowercased() == preferred, isForced(stream) && isUndefined(stream.language), isForced(stream)]
+                .map { $0 ? 0 : 1 }
+        }
+        let sorted = source.subtitleStreams.enumerated()
+            .sorted { (rank($0.element) + [$0.offset]).lexicographicallyPrecedes(rank($1.element) + [$1.offset]) }
+            .map(\.element)
+        func onlyForced() -> MediaStream? {
+            sorted.first { isForced($0) && matches($0) } ?? sorted.first { isForced($0) && isUndefined($0.language) }
+        }
+        switch mode {
+        case .off:
+            return nil
+        case .onlyForced:
+            return onlyForced()
+        case .always:
+            return sorted.first { !isForced($0) && matches($0) } ?? onlyForced()
+        case .smart:
+            let audio = source.audioStreams.first { $0.index == source.defaultAudioStreamIndex } ?? source.audioStreams.first
+            // With no language set the server's list is empty, and contains no audio language either.
+            return languages.contains(audio?.language?.lowercased() ?? "") ? onlyForced() : sorted.first(where: matches)
+        case .default:
+            // A copy no longer knows which tracks were external, which come first here: the pick it
+            // came with, made when that was known, stands.
+            return (isCopy ? defaultTrack(for: source) : nil)
+                ?? sorted.first { isExternal($0) || $0.isDefault == true || isForced($0) }
+        }
+    }
+
+    private static func isUndefined(_ language: String?) -> Bool {
+        ["", "und", "unknown", "undetermined", "mul", "zxx"].contains(language?.lowercased() ?? "")
+    }
+}
+
+/// The subtitle settings in the user's Jellyfin profile.
+public struct SubtitlePreferences: Sendable, Equatable {
+    public enum Mode: String, Sendable {
+        case `default` = "Default", always = "Always", onlyForced = "OnlyForced", off = "None", smart = "Smart"
+    }
+
+    /// An ISO 639-2 code such as "eng"; nil when none is set.
+    public var language: String?
+    /// nil when the server names none this app knows.
+    public var mode: Mode?
+
+    public init(language: String? = nil, mode: Mode? = nil) {
+        self.language = language
+        self.mode = mode
+    }
 }

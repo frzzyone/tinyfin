@@ -48,7 +48,7 @@ The current release is 1.5.0, and it's free.
 - Styled subtitles (SSA/ASS) are shown as plain text.
 
 **Coming in 1.5.1**, already in this repository but not in the released apps: preview pictures while
-you scrub, Download to phone for a whole series on the Mac, and In the car. They are marked *(1.5.1)*
+you scrub, Download to phone for a whole series on the Mac, SDH subtitles first on the iPhone, and In the car. They are marked *(1.5.1)*
 below.
 
 ## Privacy

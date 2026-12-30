@@ -246,12 +246,13 @@ public struct MediaStream: Codable, Sendable, Equatable {
         self.codec = codec
     }
 
-    /// Subtitles for the hard of hearing (SDH): Jellyfin's flag, or, when the server leaves it
-    /// unset, "SDH", "CC" or "hearing impaired" as whole words in the track's title.
+    /// Subtitles for the hard of hearing (SDH): Jellyfin's flag, or "SDH", "CC" or "hearing impaired"
+    /// as whole words in the track's title. Jellyfin sends false unless the file itself marks the
+    /// track, which many that say SDH in the title don't.
     public var isForHearingImpaired: Bool {
-        if let flag = isHearingImpaired { return flag }
+        if isHearingImpaired == true { return true }
         let text = [title, displayTitle].compactMap { $0 }.joined(separator: " ")
-        return text.range(of: #"\b(sdh|cc|hearing[ -]impaired)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return text.range(of: #"(?<!non[ -])\b(sdh|cc|hearing[ -]impaired)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Image-based subtitle formats that must be burned in by the server.

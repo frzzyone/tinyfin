@@ -333,7 +333,12 @@ final class DownloadsTests: XCTestCase {
         var nextUpBySeries: [String: BaseItem] = [:]
         var nextUpRow: [BaseItem] = []
         var subtitleLanguage: String?
-        func subtitleLanguagePreference() async throws -> String? { subtitleLanguage }
+        var subtitleMode: SubtitlePreferences.Mode?
+        var preferencesError: Error?
+        func subtitlePreferences() async throws -> SubtitlePreferences {
+            if let preferencesError { throw preferencesError }
+            return SubtitlePreferences(language: subtitleLanguage, mode: subtitleMode)
+        }
         var seriesWatched: [String: String] = [:]
         var onSeriesQuery: (() -> Void)?
         func seriesLastPlayedDate(seriesId: String) async throws -> String? {
@@ -911,6 +916,74 @@ final class DownloadsTests: XCTestCase {
         server.subtitleLanguage = nil
         await downloads.sync()
         XCTAssertFalse(downloads.subtitleLanguages.contains("ger"), "unset in Jellyfin: gone here too")
+    }
+
+    /// The settings changed in Jellyfin after the download: it starts with them, offline too.
+    func testADownloadFollowsTheSubtitleSettingsOfTheLastSync() async throws {
+        var item = film("remux")
+        item.mediaSources![0].defaultSubtitleStreamIndex = 3
+        server.items["remux"] = item
+        server.streams["remux"] = stream(item, copy: true)
+        for (index, kind) in [(2, "srt"), (3, "sup"), (4, "srt")] {
+            try Data("x".utf8).write(to: root.appendingPathComponent("sub\(index).\(kind)"))
+        }
+        let languages = { ["es", "fr"] }
+        let downloads = makeDownloads()
+        downloads.preferredLanguages = languages
+        await downloads.download(item)
+        try await finish(downloads, "remux")
+        func pick(_ downloads: Downloads) -> Int? { downloads.playbackService(for: item)?.record.source?.defaultSubtitleStreamIndex }
+        XCTAssertEqual(pick(downloads), 3, "nothing known yet: the pick it came with")
+        server.subtitleLanguage = "fra"
+        server.subtitleMode = .always
+        await downloads.sync()
+        XCTAssertEqual(pick(downloads), 4)
+        server.preferencesError = URLError(.notConnectedToInternet)
+        let relaunched = makeDownloads()
+        relaunched.preferredLanguages = languages
+        await relaunched.sync()
+        XCTAssertEqual(pick(relaunched), 4, "kept without a connection")
+        server.preferencesError = nil
+        server.subtitleMode = .off
+        await relaunched.sync()
+        XCTAssertNil(pick(relaunched))
+        XCTAssertEqual(relaunched.record("remux")?.source?.defaultSubtitleStreamIndex, 3, "the record itself is left alone")
+    }
+
+    /// A language set in Jellyfin later: its track is fetched at that sync, though this launch asked
+    /// already, and the player starts on the SDH one.
+    func testANewSubtitleLanguageIsFetchedAndPlayed() async throws {
+        var item = film("remux")
+        var sdh = MediaStream(type: .subtitle, index: 6, codec: "subrip")
+        sdh.language = "eng"
+        sdh.title = "English SDH"
+        sdh.isTextSubtitleStream = true
+        item.mediaSources![0].mediaStreams!.append(sdh)
+        server.items["remux"] = item
+        server.streams["remux"] = stream(item, copy: true)
+        for (index, kind) in [(2, "srt"), (3, "sup"), (4, "srt"), (6, "srt")] {
+            try Data("x".utf8).write(to: root.appendingPathComponent("sub\(index).\(kind)"))
+        }
+        let downloads = makeDownloads()
+        downloads.preferredLanguages = { ["es"] }
+        await downloads.download(item)
+        try await finish(downloads, "remux")
+        await downloads.sync()
+        XCTAssertEqual(downloads.record("remux")?.source?.subtitleStreams.map(\.index), [3])
+        server.subtitleLanguage = "eng"
+        server.subtitleMode = .always
+        await downloads.sync()
+        XCTAssertEqual(downloads.record("remux")?.source?.subtitleStreams.map(\.index), [2, 3, 6])
+
+        let controller = PlaybackController(engineFactory: { FakeEngine() },
+                                            preferences: AppPreferences(defaults: UserDefaults(suiteName: "sdh-\(UUID().uuidString)")!),
+                                            capabilities: PlaybackCapabilities(av1: false))
+        controller.prefersSDH = true
+        controller.start(item: item, resume: false, service: try XCTUnwrap(downloads.playbackService(for: item)))
+        let started = await eventually { controller.selectedSubtitle != nil }
+        XCTAssertTrue(started)
+        XCTAssertEqual(controller.selectedSubtitle, 6)
+        controller.stop()
     }
 
     func testViewingElsewhereMovesTheDownloadsResumePoint() async throws {
