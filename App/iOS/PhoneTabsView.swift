@@ -147,9 +147,9 @@ struct PhoneTabsView: View {
                     Tab(library.displayName, systemImage: Self.icon(library), value: library.id) { libraryTab(library) }
                 }
                 Tab("Downloads", systemImage: "arrow.down.to.line", value: "downloads") { downloadsTab }
-                // With its role the system may draw it its own way.
                 Tab("Search", systemImage: "magnifyingglass", value: "search", role: .search) { searchTab }
             }
+            .searchSetApart()
         } else {
             TabView(selection: $tab) {
                 homeTab.tabItem { Label("Home", systemImage: "house") }.tag("home")
@@ -215,6 +215,11 @@ struct PhoneTabsView: View {
     /// A page on the tab showing; from a sheet, over which it would be hidden, the sheet closes.
     private func open(_ page: BrowserPage) {
         browser.closeQuickLook()
+        // The series' page is right under the sheet: it stays as it was, with the season asked for.
+        if case .series(let series, let season) = page, pages[tab]?.last?.seriesID == series.id {
+            if let season { actions.season = .init(seriesID: series.id, seasonID: season) }
+            return
+        }
         pages[tab] = (pages[tab] ?? []).opening(page)
     }
 
@@ -267,6 +272,18 @@ struct PhoneCard: View {
     }
 }
 
+private extension View {
+    /// On iOS 26 and later: Search in its own circle beside the tabs, opening its field at once.
+    @ViewBuilder
+    func searchSetApart() -> some View {
+        #if compiler(>=6.2)   // GitHub's Xcode 16 doesn't know it
+        if #available(iOS 26, *) { tabViewSearchActivation(.searchTabSelection) } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
 /// The phone's sizes for the shared cards.
 enum PhoneStyle {
     static let posterWidth: CGFloat = 110
@@ -289,6 +306,7 @@ struct PhoneRow<Accessory: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text(title).scaledFont(size: 19, weight: .semibold).foregroundStyle(BrowserStyle.text)
+                    .accessibilityAddTraits(.isHeader)
                 accessory
                 Spacer(minLength: 0)
             }

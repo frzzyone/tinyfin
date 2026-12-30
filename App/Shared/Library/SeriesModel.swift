@@ -22,6 +22,11 @@ final class SeriesModel {
         guard let id = nextUp?.id, episodes.first?.id != id, episodes.contains(where: { $0.id == id }) else { return nil }
         return id
     }
+    /// Where a page opens instead of its top, decided once when it has loaded: the next episode,
+    /// unless it is among the season's first three, which show under the page's header.
+    private(set) var opensAt: String?
+    /// `load` has finished, one way or the other: what Resume and Mark as Watched say is settled.
+    private(set) var loaded = false
     @ObservationIgnored private let service: LibraryService
 
     init(series: BaseItem, service: LibraryService) {
@@ -53,11 +58,15 @@ final class SeriesModel {
             if let start = seasons.first(where: { $0.id == seasonId }) ?? seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
                 await select(start)
             }
-            if nextUp == nil { nextUp = episodes.first { $0.userData?.played != true } ?? episodes.first }
+            if nextUp == nil { nextUp = firstUnplayed }
+            if let target = scrollTarget, let index = episodes.firstIndex(where: { $0.id == target }), index > 2 { opensAt = target }
         } catch {
             self.error = describe(error)
         }
+        loaded = true
     }
+
+    private var firstUnplayed: BaseItem? { episodes.first { $0.userData?.played != true } ?? episodes.first }
 
     func select(_ season: BaseItem) async {
         self.season = season
@@ -76,7 +85,12 @@ final class SeriesModel {
     func refresh() async {
         if let season { await select(season) }
         if let fresh = try? await service.seasons(seriesId: series.id) { seasons = Self.ordered(fresh); readWatched() }
-        nextUp = (try? await service.nextUp(limit: 1, seriesId: series.id))?.first ?? nextUp
+        if let answer = try? await service.nextUp(limit: 1, seriesId: series.id) {
+            // Nothing next (all watched): as on opening, not the episode Resume pointed at before.
+            nextUp = answer.first ?? firstUnplayed
+        } else if let fresh = episodes.first(where: { $0.id == nextUp?.id }) {
+            nextUp = fresh
+        }
     }
 
     /// From the seasons (Specials aside): a series reached by a link says nothing about itself, and

@@ -25,8 +25,11 @@ struct DownloadControl: View {
             } else if style == .wide {
                 Button(action: tap) {
                     // Beside the ring the percentage says it; the whole of it doesn't fit half the page.
-                    HStack(spacing: 8) { icon; Text(percent ?? label) }
-                        .scaledFont(size: 16).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                    ZStack {
+                        Text(" ").hidden()   // as in WideLabel
+                        HStack(spacing: 8) { icon.imageScale(.small); Text(percent ?? label) }
+                    }
+                        .scaledFont(size: 16).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(BrowserStyle.text).frame(maxWidth: .infinity)
                 }
                 .phoneAction()
                 .accessibilityLabel(label)
@@ -197,6 +200,7 @@ struct PhoneDownloadsView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Downloads").scaledFont(size: 34, weight: .bold).foregroundStyle(BrowserStyle.text)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 // Refresh: failed downloads try again, the server's picks are checked, and the
                 // car is brought in step.

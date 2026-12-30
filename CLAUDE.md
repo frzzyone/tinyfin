@@ -24,7 +24,7 @@ Native macOS, iPhone and Apple TV Jellyfin client with an Infuse-style playback 
 | `Packages/PlayerCore/Sources/PlayerCore/Apple` | The engine: sample buffers, renderers, splicing. `#if canImport(AVFoundation)`. | macOS + iOS + tvOS |
 | `App/Shared` | Models and pieces the apps share: `HomeModel`/`BrowserModel`/`LibraryGridModel`/`SeriesModel`, `PlaybackController`, Now Playing, PiP, subtitle layout, the audio session (iPhone and TV), cards and colours. No AppKit or UIKit beyond `#if`. | macOS + iOS + tvOS |
 | `App/macOS` | The Mac app: `BrowserView` (tabs, keys, quick look, pages above a tab), `MacControls` (thin AppKit wrappers), `TitleActions` (what buttons and right-click do), player window, menus. | macOS |
-| `App/iOS` | The iPhone app: tabs, detail sheet, landscape touch player (gestures, device volume). | iOS |
+| `App/iOS` | The iPhone app: tabs with a page stack each (`PhoneTabsView`), the sheet for films and episodes, the series page, `PhoneActions` (what buttons and touch and hold do), landscape touch player (gestures, device volume). | iOS |
 | `App/tvOS` | The Apple TV app: Quick Connect sign-in, focus UI, remote player (`TVRemoteSurface` takes presses and touch-surface swipes), display matching. | tvOS |
 | `App/TopShelf` | The Top Shelf extension; shares the App Group defaults and the Keychain group with the TV app. | tvOS |
 
@@ -181,7 +181,8 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
   `xcrun simctl io … screenshot` captures it (`xcrun simctl ui … content_size accessibility-extra-extra-extra-large` for Dynamic Type). Display matching and HDMI audio only exist on a real
   Apple TV. The iPhone simulator takes the same `SIMCTL_CHILD_` hooks (`TJ_SERVER` with `TJ_USER` signs in with an empty password, as on the demo server), plus
   `TJ_PHONE_MENU=Quality|Subtitles` and `TJ_AUTOSTOP` in the player, `TJ_BROWSER_QUICKLOOK=<title>`
-  (for a series, `TJ_PHONE_OPEN=series` opens its first episode inside the sheet; with `TJ_AUTOPLAY` it plays the title),
+  (a series opens its page, and with `TJ_PHONE_OPEN=series` its fourth episode's sheet; with `TJ_AUTOPLAY` it plays the title),
+  `TJ_BROWSER_LINK=director|genre|similar` (follows that link of the title),
   `TJ_BROWSER_SEARCH` with `TJ_BROWSER_TAB=Search`, `TJ_CAR_BOX=<url>` (look for the car box only
   there, e.g. `scripts/test-car-box.py <port>` on the host) with `TJ_CAR_PAIR=<code>|start`, and `TJ_DOWNLOAD=<title>`
   downloads a film or episode (the app container's `Library/Application Support/Downloads` holds
@@ -194,6 +195,9 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
 - Running `xcodebuild` from a terminal while Xcode has the project open: pass `-derivedDataPath`
   somewhere else. Sharing Xcode's DerivedData has produced stale test bundles, stale package
   frameworks, and a code-sign failure while the app was running from Xcode.
+- GitHub builds with Xcode 16, which refuses what the Xcode here takes: a very long `body` ("unable to type-check"),
+  or a closure using a property before a later local of the same name. Split long bodies, and wait for its checks
+  (`gh workflow run ci.yml --ref <branch>` for a branch).
 - Quit the app rather than killing it: `stopForTermination` tells the server to stop transcoding,
   and a killed process leaves the server encoding for nothing.
 

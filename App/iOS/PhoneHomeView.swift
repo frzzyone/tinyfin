@@ -75,7 +75,7 @@ struct PhoneHomeView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image("Mark").resizable().scaledToFit().frame(width: 22, height: 22).accessibilityHidden(true)
-            Text("Tinyfin").scaledFont(size: 26, weight: .bold).foregroundStyle(BrowserStyle.text)
+            Text("Tinyfin").scaledFont(size: 26, weight: .bold).foregroundStyle(BrowserStyle.text).accessibilityAddTraits(.isHeader)
             Spacer()
             Menu {
                 Text(session.userName)
@@ -104,7 +104,7 @@ struct PhoneHomeView: View {
                     }
                 }
             } label: {
-                Label("Surprise Me", systemImage: "shuffle").scaledFont(size: 16)
+                Label("Surprise Me", systemImage: "shuffle").scaledFont(size: 16).foregroundStyle(BrowserStyle.text)
             }
             .phoneAction()
             Text(surpriseError ?? "One random film you haven't seen.")
@@ -136,11 +136,11 @@ struct PhoneHero: View {
             }
             ActionRow {
                 if playable {
-                    Button { onPlay(item, inProgress) } label: { WideLabel(title: inProgress ? "Resume" : "Play", icon: "play.fill") }
+                    Button { onPlay(item, inProgress) } label: { WideLabel(title: inProgress ? "Resume" : "Play", icon: "play.fill", primary: true) }
                         .phoneAction(primary: true)
                     if inProgress { Button { onPlay(item, false) } label: { WideLabel(title: "Start Over") }.phoneAction() }
                 } else {
-                    Button(action: onOpen) { WideLabel(title: "Open Series") }.phoneAction(primary: true)
+                    Button(action: onOpen) { WideLabel(title: "Open Series", primary: true) }.phoneAction(primary: true)
                 }
             }
             .padding(.top, 4)

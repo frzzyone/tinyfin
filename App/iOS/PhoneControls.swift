@@ -10,11 +10,19 @@ final class PhoneActions {
     var error: String?
     /// The download about to be cancelled or deleted, once confirmed.
     var deleting: DownloadRecord?
+    /// A season asked for of the series page already showing ("Season 2" in an episode's sheet).
+    var season: SeasonRequest?
     @ObservationIgnored var client: () -> JellyfinClient? = { nil }
     @ObservationIgnored var play: (BaseItem, _ resume: Bool) -> Void = { _, _ in }
     /// A page on the tab showing, over which a sheet closes.
     @ObservationIgnored var open: (BrowserPage) -> Void = { _ in }
     @ObservationIgnored var updated: (BaseItem) -> Void = { _ in }
+
+    struct SeasonRequest: Equatable {
+        let id = UUID()   // the same season asked for twice is two requests
+        let seriesID: String
+        let seasonID: String
+    }
 
     func mark(_ item: BaseItem, played: Bool) async {
         guard let client = client() else { return }
@@ -35,11 +43,11 @@ extension View {
     @ViewBuilder
     func phoneAction(primary: Bool = false) -> some View {
         if primary {
-            buttonStyle(.borderedProminent).tint(BrowserStyle.accent).foregroundStyle(BrowserStyle.ground)
+            buttonStyle(.borderedProminent).tint(BrowserStyle.accent)
                 .fontWeight(.semibold).buttonBorderShape(.capsule).controlSize(.large)
         } else {
             // On a card or over a picture the system's grey nearly vanishes; white at this strength doesn't.
-            buttonStyle(.bordered).tint(.white).foregroundStyle(BrowserStyle.text)
+            buttonStyle(.bordered).tint(.white)
                 .buttonBorderShape(.capsule).controlSize(.large)
         }
     }
@@ -49,15 +57,22 @@ extension View {
 struct WideLabel: View {
     let title: String
     var icon: String?
+    /// On amber. The colour is the label's own: outside the button, older systems keep theirs.
+    var primary = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let icon { Image(systemName: icon).imageScale(.small) }
-            Text(title)
+        ZStack {
+            // Text shrunk to fit keeps the row's height.
+            Text(" ").hidden()
+            HStack(spacing: 8) {
+                if let icon { Image(systemName: icon).imageScale(.small) }
+                Text(title)
+            }
         }
         .scaledFont(size: 16)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
+        .foregroundStyle(primary ? BrowserStyle.ground : BrowserStyle.text)
         .frame(maxWidth: .infinity)
     }
 }
@@ -68,7 +83,7 @@ struct ActionRow<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) { content }
+        (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))) { content }
     }
 }
 

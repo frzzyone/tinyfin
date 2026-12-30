@@ -39,7 +39,7 @@ to its series and season and show the next episode. A sideways swipe SHALL move 
 
 ### Requirement: Series page on iPhone
 A series' page SHALL show its picture, facts, links, overview, Resume or Play for the next episode, Mark as
-Watched, a menu of its seasons with the watched ones marked, and the picked season's episodes. Tapping an
+Watched, a menu of its seasons (when more than one) with the watched ones marked, and the picked season's episodes. Tapping an
 episode SHALL open its sheet over the page; tapping its still SHALL play it.
 
 #### Scenario: Another season

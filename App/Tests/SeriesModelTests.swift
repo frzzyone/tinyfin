@@ -117,4 +117,52 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertTrue(model.watched)
         XCTAssertNil(model.markError)
     }
+
+    private func season(_ count: Int, next index: Int) async -> SeriesModel {
+        let episodes = (1...count).map { number in item("n\(number)", type: .episode) }
+        service.episodesBySeason["s1"] = episodes
+        var next = episodes[index]
+        next.seasonId = "s1"
+        service.nextUpBySeries["show"] = [next]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        return model
+    }
+
+    func testOpensAtTheNextEpisodeOnlyWhenItIsFurtherDown() async {
+        let near = await season(8, next: 2)
+        XCTAssertNil(near.opensAt, "the third shows under the header")
+        let far = await season(8, next: 3)
+        XCTAssertEqual(far.opensAt, "n4")
+    }
+
+    func testWatchingOnDoesNotScrollAnOpenPage() async {
+        let model = await season(8, next: 2)
+        var fourth = item("n4", type: .episode)
+        fourth.seasonId = "s1"
+        service.nextUpBySeries["show"] = [fourth]
+        await model.refresh()
+        XCTAssertEqual(model.nextUp?.id, "n4")
+        XCTAssertNil(model.opensAt)
+    }
+
+    func testWithNothingNextResumeForgetsTheOldEpisode() async {
+        var half = item("e2", type: .episode)
+        half.seasonId = "s1"
+        half.userData = UserItemData(playbackPositionTicks: 18_000_000_000)
+        service.nextUpBySeries["show"] = [half]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        XCTAssertFalse(model.loaded)
+        await model.load()
+        XCTAssertTrue(model.loaded)
+        XCTAssertEqual(model.nextUp?.id, "e2")
+        var first = item("e1", type: .episode), second = item("e2", type: .episode)
+        first.userData = UserItemData(played: true)
+        second.userData = UserItemData(played: true)
+        service.episodesBySeason["s1"] = [first, second]
+        service.nextUpBySeries["show"] = []
+        await model.mark(true)
+        XCTAssertEqual(model.nextUp?.id, "e1", "all watched: from the start again")
+        XCTAssertNil(model.nextUp?.resumePositionSeconds)
+    }
 }

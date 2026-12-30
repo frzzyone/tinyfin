@@ -9,12 +9,6 @@ struct EpisodeList: View {
     let onPlay: (BaseItem) -> Void
     @State private var scrolled = false
 
-    /// The next episode, unless it is one of the first three: those show under the page's top.
-    private var target: String? {
-        guard let id = series.scrollTarget, let index = series.episodes.firstIndex(where: { $0.id == id }), index > 2 else { return nil }
-        return id
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             LazyVStack(alignment: .leading, spacing: 14) {
@@ -27,8 +21,8 @@ struct EpisodeList: View {
                         .id(episode.id)
                 }
             }
-            .task(id: target) {
-                guard !scrolled, let target else { return }
+            .task(id: series.opensAt) {
+                guard !scrolled, let target = series.opensAt else { return }
                 #if DEBUG
                 // Screenshot hook: TJ_SERIES_TOP=1 stays at the top of the page.
                 if ProcessInfo.processInfo.environment["TJ_SERIES_TOP"] != nil { return }
@@ -48,6 +42,7 @@ struct EpisodeList: View {
 /// plays it. The download control sits beside it, and offline it dims unless downloaded.
 struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let episode: BaseItem
     let onOpen: () -> Void
     let onPlay: () -> Void
@@ -67,60 +62,73 @@ struct EpisodeRow: View {
     var body: some View {
         // The play and download buttons beside the row's button, not in it: a button inside a
         // button takes no taps.
-        HStack(alignment: .top, spacing: 12) {
-            Artwork(url: model.client?.primaryImageURL(for: episode, maxHeight: 270), title: title, toneID: episode.id)
-                .frame(width: Self.stillWidth, height: Self.stillWidth * 9 / 16)
-                .overlay(alignment: .bottom) { if let fraction { ProgressLine(fraction: fraction) } }
-                // On the still's corner as on posters: beside the title it looked like the
-                // download control's Downloaded check.
-                .overlay(alignment: .topTrailing) {
-                    if episode.userData?.played == true {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .heavy))   // in a fixed circle
-                            .foregroundStyle(BrowserStyle.ground)
-                            .frame(width: 20, height: 20)
-                            .background(BrowserStyle.accent, in: Circle())
-                            .padding(6)
-                            .accessibilityLabel("Watched")
-                    }
-                }
-                .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
-                .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
-                .overlay {
-                    if !notDownloaded {
-                        // The whole still plays, not just the circle.
-                        Button(action: onPlay) {
-                            Image(systemName: "play.fill")
-                                .scaledFont(size: 14, weight: .bold)
-                                .foregroundStyle(BrowserStyle.text)
-                                .frame(width: 36, height: 36)
-                                .background(.black.opacity(0.55), in: Circle())
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(fraction == nil ? "Play \(episode.displayName)" : "Resume \(episode.displayName)")
-                    }
-                }
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text).lineLimit(2)
-                    let line = notDownloaded ? "Not downloaded" : detail
-                    if !line.isEmpty { Text(line).scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted) }
-                    if let overview = episode.overview, !overview.isEmpty {
-                        Text(overview).scaledFont(size: 13).foregroundStyle(BrowserStyle.dim).lineLimit(2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                // The text fades; the still has a shade instead, as fading it would show the
-                // placeholder's title through the picture.
-                .opacity(notDownloaded ? 0.6 : 1)
+        // With very large text it goes under the still, for the whole width.
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout {
+            still
+            HStack(alignment: .top, spacing: 12) {
+                words(lines: large ? 4 : 2)
+                DownloadControl(item: episode, style: .icon)
             }
-            .buttonStyle(.plain)
-            DownloadControl(item: episode, style: .icon)
         }
         .contentShape(Rectangle())
+    }
+
+    private var still: some View {
+        Artwork(url: model.client?.primaryImageURL(for: episode, maxHeight: 270), title: title, toneID: episode.id)
+            .frame(width: Self.stillWidth, height: Self.stillWidth * 9 / 16)
+            .overlay(alignment: .bottom) { if let fraction { ProgressLine(fraction: fraction) } }
+            // On the still's corner as on posters: beside the title it looked like the
+            // download control's Downloaded check.
+            .overlay(alignment: .topTrailing) {
+                if episode.userData?.played == true {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .heavy))   // in a fixed circle
+                        .foregroundStyle(BrowserStyle.ground)
+                        .frame(width: 20, height: 20)
+                        .background(BrowserStyle.accent, in: Circle())
+                        .padding(6)
+                        .accessibilityLabel("Watched")
+                }
+            }
+            .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
+            .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
+            .overlay {
+                if !notDownloaded {
+                    // The whole still plays, not just the circle.
+                    Button(action: onPlay) {
+                        Image(systemName: "play.fill")
+                            .scaledFont(size: 14, weight: .bold)
+                            .foregroundStyle(BrowserStyle.text)
+                            .frame(width: 36, height: 36)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(fraction == nil ? "Play \(episode.displayName)" : "Resume \(episode.displayName)")
+                }
+            }
+    }
+
+    private func words(lines: Int) -> some View {
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text).lineLimit(lines)
+                let line = notDownloaded ? "Not downloaded" : detail
+                if !line.isEmpty { Text(line).scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted) }
+                if let overview = episode.overview, !overview.isEmpty {
+                    Text(overview).scaledFont(size: 13).foregroundStyle(BrowserStyle.dim).lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            // The text fades; the still has a shade instead, as fading it would show the
+            // placeholder's title through the picture.
+            .opacity(notDownloaded ? 0.6 : 1)
+        }
+        .buttonStyle(.plain)
     }
 
     private var detail: String {

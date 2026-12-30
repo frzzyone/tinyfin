@@ -7,7 +7,7 @@ enum PhoneMenuEntry: Equatable {
     case download, tryAgain, cancelDownload, deleteDownload
 
     /// `inSeries`: the series whose page is showing, which needs no way to itself. Offline, only a
-    /// download plays and nothing can be marked or downloaded.
+    /// download plays, nothing can be marked or downloaded, and there are no links, as in the sheet.
     static func entries(for item: BaseItem, download: DownloadRecord?, offline: Bool, inSeries: String? = nil) -> [[PhoneMenuEntry]] {
         var groups: [[PhoneMenuEntry]] = []
         let playable = item.type?.isPlayable == true
@@ -16,7 +16,7 @@ enum PhoneMenuEntry: Equatable {
         } else if !offline || download?.isDone == true {
             groups.append(item.resumePositionSeconds != nil ? [.resume, .startOver] : [.play])
         }
-        if item.type == .episode, let series = item.seriesId, series != inSeries { groups.append([.goToSeries]) }
+        if !offline, item.type == .episode, let series = item.seriesId, series != inSeries { groups.append([.goToSeries]) }
         var state: [PhoneMenuEntry] = []
         if !offline { state.append(item.userData?.played == true ? .markUnwatched : .markWatched) }
         if playable {

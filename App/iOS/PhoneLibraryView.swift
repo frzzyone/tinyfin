@@ -54,6 +54,7 @@ struct PhoneLibraryView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             if !discoveryRows.isEmpty {
                                 Text("All unwatched").scaledFont(size: 19, weight: .semibold).foregroundStyle(BrowserStyle.text)
+                                    .accessibilityAddTraits(.isHeader)
                                     .padding(.horizontal, PhoneStyle.side)
                             }
                             PhoneGrid(grid: grid, isList: list != nil)
@@ -76,9 +77,9 @@ struct PhoneLibraryView: View {
         .toolbarTitleDisplayMode(list == nil ? .inlineLarge : .large)
         .task {
             guard grid == nil, let service = model.library else { return }
-            let list = list
+            let titles = list
             let grid = LibraryGridModel(parentId: parentId, filter: library == nil ? .az : .unwatched) { query in
-                if let list { return try await list.fetch(query, from: service) }
+                if let titles { return try await titles.fetch(query, from: service) }
                 return try await service.items(query)
             }
             self.grid = grid
@@ -105,16 +106,20 @@ struct PhoneLibraryView: View {
         }
     }
 
+    private var genreOptions: [ChoiceMenu<String>.Option] {
+        var options = [ChoiceMenu<String>.Option(value: Self.allGenres, title: "All Genres")]
+        for genre in genres { options.append(.init(value: genre.id, title: genre.name ?? "?")) }
+        return options
+    }
+
     private func menus(_ grid: LibraryGridModel) -> some View {
         // Under each other once the text is too big to share the width.
         (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
-            ChoiceMenu(label: "Filter", options: LibraryFilter.allCases.map { .init(value: $0, title: $0.title) }, selected: grid.filter) { filter in
+            ChoiceMenu(label: "Filter", options: LibraryFilter.allCases.map { .init(value: $0, title: $0.title.capitalized) }, selected: grid.filter) { filter in
                 Task { await grid.apply(filter: filter) }
             }
             if !genres.isEmpty {
-                ChoiceMenu(label: "Genre",
-                           options: [.init(value: Self.allGenres, title: "All genres")] + genres.map { .init(value: $0.id, title: $0.name ?? "?") },
-                           selected: grid.genreId ?? Self.allGenres) { id in
+                ChoiceMenu(label: "Genre", options: genreOptions, selected: grid.genreId ?? Self.allGenres) { id in
                     Task { await grid.apply(genreId: id == Self.allGenres ? nil : id) }
                 }
             }

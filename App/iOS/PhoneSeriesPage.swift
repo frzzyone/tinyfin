@@ -14,6 +14,8 @@ struct PhoneSeriesPage: View {
     @State private var details: BaseItem?
     @State private var show: SeriesModel?
     @State private var wholeOverview = false
+    /// The picture and the name have scrolled away: the bar carries the name and hides what passes under it.
+    @State private var pastHeader = false
 
     private var shown: BaseItem { details ?? series }
 
@@ -25,10 +27,14 @@ struct PhoneSeriesPage: View {
                     if let show { buttons(show) }
                     if let overview = shown.overview, !overview.isEmpty {
                         // A tap shows the rest.
-                        Text(overview).scaledFont(size: 15).lineSpacing(3).foregroundStyle(BrowserStyle.text)
-                            .lineLimit(wholeOverview ? nil : 3)
-                            .contentShape(Rectangle())
-                            .onTapGesture { withAnimation { wholeOverview.toggle() } }
+                        Button { withAnimation { wholeOverview.toggle() } } label: {
+                            Text(overview).scaledFont(size: 15).lineSpacing(3).foregroundStyle(BrowserStyle.text)
+                                .lineLimit(wholeOverview ? nil : 3)
+                                .multilineTextAlignment(.leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(wholeOverview ? "" : "Shows all of it")
                     }
                     if !model.isOffline { CreditLines(item: shown, labelSize: 15, spacing: 10) }
                     if let show { seasons(show) } else { ProgressView().frame(maxWidth: .infinity).padding() }
@@ -42,16 +48,29 @@ struct PhoneSeriesPage: View {
         .background(BrowserStyle.ground)
         .navigationTitle(shown.displayName)   // the next page's back button
         .navigationBarTitleDisplayMode(.inline)
-        // The name is on the page already.
-        .toolbar { ToolbarItem(placement: .principal) { Text("").accessibilityHidden(true) } }
+        // At the top the name is on the page already.
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // Empty rather than invisible: under a title the system shades the bar.
+                Text(pastHeader ? shown.displayName : "").font(.headline).lineLimit(1).accessibilityHidden(!pastHeader)
+            }
+        }
+        .toolbarBackground(pastHeader ? .visible : .automatic, for: .navigationBar)
+        .animation(.easeOut(duration: 0.15), value: pastHeader)
         .refreshable { await show?.refresh() }
         .task {
             guard show == nil, let library = model.library else { return }
             let show = SeriesModel(series: series, service: library)
             self.show = show
-            async let item = try? library.item(id: series.id)
-            await show.load(seasonId: seasonId)
-            details = await item ?? details
+            async let loading: Void = show.load(seasonId: seasonId)
+            // As soon as it is here: arriving after the episodes it would push them down.
+            details = await (try? library.item(id: series.id)) ?? details
+            await loading
+        }
+        .onChange(of: actions.season) { _, asked in
+            guard let asked, asked.seriesID == series.id, asked.seasonID != show?.season?.id,
+                  let season = show?.seasons.first(where: { $0.id == asked.seasonID }) else { return }
+            Task { await show?.select(season) }
         }
         // Played, or marked here, in a sheet or on touch and hold: progress, checks and Resume follow.
         .onChange(of: model.player.status) { was, now in
@@ -64,6 +83,7 @@ struct PhoneSeriesPage: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(shown.displayName).scaledFont(size: 31, weight: .bold).foregroundStyle(BrowserStyle.text).lineLimit(3)
+                .accessibilityAddTraits(.isHeader)
             LinkLine(lead: ItemLabels.years(shown) ?? "", links: model.isOffline ? [] : shown.genreLinks).scaledFont(size: 14)
         }
         .padding(.horizontal, PhoneStyle.side)
@@ -72,16 +92,20 @@ struct PhoneSeriesPage: View {
         .background { PhonePicture(url: model.client?.backdropImageURL(for: shown, maxWidth: PhoneStyle.pictureWidth),
                                   fallback: model.client?.primaryImageURL(for: shown, maxHeight: 450), item: shown, into: BrowserStyle.ground) }
         .clipped()
+        .onGeometryChange(for: Bool.self) { $0.frame(in: .global).maxY < 120 } action: { pastHeader = $0 }
     }
 
     @ViewBuilder
     private func buttons(_ show: SeriesModel) -> some View {
         let next = show.nextUp.flatMap { !model.isOffline || model.downloads.record($0.id)?.isDone == true ? $0 : nil }
-        if next != nil || !model.isOffline {
+        if !show.loaded {
+            // Their room, until what they say is known.
+            Button {} label: { WideLabel(title: " ") }.phoneAction().hidden()
+        } else if next != nil || !model.isOffline {
             ActionRow {
                 // Offline, Resume only for a downloaded episode, and no marking.
                 if let next, let label = show.playLabel {
-                    Button { actions.play(next, next.resumePositionSeconds != nil) } label: { WideLabel(title: label, icon: "play.fill") }
+                    Button { actions.play(next, next.resumePositionSeconds != nil) } label: { WideLabel(title: label, icon: "play.fill", primary: true) }
                         .phoneAction(primary: true)
                 }
                 if !model.isOffline {
@@ -96,6 +120,7 @@ struct PhoneSeriesPage: View {
     private func seasons(_ show: SeriesModel) -> some View {
         if show.seasons.count == 1 {
             Text(show.seasons[0].displayName).scaledFont(size: 19, weight: .semibold).foregroundStyle(BrowserStyle.text).padding(.top, 6)
+                .accessibilityAddTraits(.isHeader)
         } else if !show.seasons.isEmpty {
             ChoiceMenu(label: "Season",
                        options: show.seasons.map { .init(value: $0.id, title: $0.displayName, note: $0.userData?.played == true ? "Watched" : nil) },

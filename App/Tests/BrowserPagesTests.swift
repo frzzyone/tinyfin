@@ -122,6 +122,8 @@ final class PhoneMenuEntryTests: XCTestCase {
         XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: record(film, .done), offline: true), [[.play], [.deleteDownload]])
         XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: nil, offline: true), [])
         XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: record(film, .downloading), offline: true), [[.cancelDownload]])
+        let episode = item(.episode, seriesId: "s")
+        XCTAssertEqual(PhoneMenuEntry.entries(for: episode, download: record(episode, .done), offline: true), [[.play], [.deleteDownload]], "no links offline")
     }
 }
 

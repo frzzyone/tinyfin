@@ -10,7 +10,12 @@ struct PhoneDetailSheet: View {
     @Environment(PhoneActions.self) private var actions
     let item: BaseItem
     @State private var details: BaseItem?
-    @State private var next: BaseItem?
+    /// The next episode, and the one it follows: not shown under another title for a moment.
+    @State private var following: (id: String, next: BaseItem)?
+    /// Which side the next title comes in from.
+    @State private var forward = true
+    /// A finger moving sideways: the button it started on must not be pressed when it lifts.
+    @GestureState private var swiping = false
 
     private var shown: BaseItem {
         // The item before this one's, until this one's are here.
@@ -19,6 +24,7 @@ struct PhoneDetailSheet: View {
         merged.userData = item.userData ?? merged.userData
         return merged
     }
+    private var next: BaseItem? { following?.id == item.id ? following?.next : nil }
     private var inProgress: Bool { shown.resumePositionSeconds != nil }
     private var isEpisode: Bool { shown.type == .episode }
     private var offline: Bool { model.isOffline }
@@ -50,10 +56,13 @@ struct PhoneDetailSheet: View {
                 .padding(.top, -6)
             }
             .padding(.bottom, 24)
+            .disabled(swiping)
         }
         // Another title starts at its top.
         .id(item.id)
+        .transition(.push(from: forward ? .trailing : .leading))
         .background(BrowserStyle.raised)
+        .clipped()
         .overlay(alignment: .topTrailing) {
             Button { browser.closeQuickLook() } label: {
                 Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
@@ -61,21 +70,32 @@ struct PhoneDetailSheet: View {
                     .frame(width: 44, height: 44).contentShape(Circle())
             }
             .accessibilityLabel("Close")
+            .accessibilitySortPriority(1)   // first, not after the whole sheet
             .padding(10)
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { drag in
-            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.5 else { return }
-            browser.stepQuickLook(forward: drag.translation.width < 0)
-        })
+        .simultaneousGesture(DragGesture(minimumDistance: 20)
+            .updating($swiping) { drag, swiping, _ in swiping = swiping || Self.isSideways(drag) }
+            .onEnded { drag in
+                guard Self.isSideways(drag), abs(drag.translation.width) > 40 else { return }
+                step(forward: drag.translation.width < 0)
+            })
         .task(id: item.id) {
-            next = nil
             guard let library = model.library else { return }
             if let fresh = try? await library.item(id: item.id), !Task.isCancelled { details = fresh }
             if item.type == .episode, let series = item.seriesId ?? details?.seriesId, let client = model.client, !offline {
                 let pair = try? await client.episodes(seriesId: series, from: item.id, limit: 2)
-                if !Task.isCancelled { next = pair?.first { $0.id != item.id } }
+                if !Task.isCancelled, let next = pair?.first(where: { $0.id != item.id }) { following = (item.id, next) }
             }
         }
+    }
+
+    private static func isSideways(_ drag: DragGesture.Value) -> Bool {
+        abs(drag.translation.width) > abs(drag.translation.height) * 1.5
+    }
+
+    private func step(forward: Bool) {
+        self.forward = forward
+        withAnimation(.snappy) { browser.stepQuickLook(forward: forward) }
     }
 
     /// An episode's own still, a film's backdrop; a film without one, its poster.
@@ -95,6 +115,10 @@ struct PhoneDetailSheet: View {
                 }
             }
             Text(shown.displayName).scaledFont(size: 26, weight: .bold).foregroundStyle(BrowserStyle.text)
+                .accessibilityAddTraits(.isHeader)
+                // The swipe, for VoiceOver.
+                .accessibilityAction(named: "Next title") { step(forward: true) }
+                .accessibilityAction(named: "Previous title") { step(forward: false) }
             facts.scaledFont(size: 14)
         }
     }
@@ -103,14 +127,26 @@ struct PhoneDetailSheet: View {
     private var facts: some View {
         let runtime = shown.runtimeMinutes.flatMap { $0 > 0 ? ItemLabels.minutes($0) : nil }
         if isEpisode {
-            let season = shown.parentIndexNumber.map { $0 == 0 ? "Specials" : "Season \($0)" }
-            let rest = [shown.indexNumber.map { "Episode \($0)" }, ItemLabels.airDate(shown), runtime].compactMap { $0 } + shown.formatBadges
-            LinkLine(links: offline ? [] : [season.flatMap { name in shown.seriesPage.map { TitleLink(text: name, url: $0.url) } }].compactMap { $0 },
-                     tail: ((offline ? [season].compactMap { $0 } : []) + rest).joined(separator: " · "))
+            let link = seasonLink
+            let words: [String?] = [link == nil ? seasonName : nil, shown.indexNumber.map { "Episode \($0)" }, ItemLabels.airDate(shown), runtime]
+            LinkLine(links: link.map { [$0] } ?? [], tail: joined(words))
         } else {
-            LinkLine(lead: ([ItemLabels.years(shown), runtime].compactMap { $0 } + shown.formatBadges).joined(separator: " · "),
-                     links: offline ? [] : shown.genreLinks)
+            LinkLine(lead: joined([ItemLabels.years(shown), runtime]), links: offline ? [] : shown.genreLinks)
         }
+    }
+
+    private func joined(_ words: [String?]) -> String {
+        (words.compactMap { $0 } + shown.formatBadges).joined(separator: " · ")
+    }
+
+    private var seasonName: String? {
+        shown.parentIndexNumber.map { $0 == 0 ? "Specials" : "Season \($0)" }
+    }
+
+    /// Its series' page at its season; none offline.
+    private var seasonLink: TitleLink? {
+        guard !offline, let name = seasonName, let page = shown.seriesPage else { return nil }
+        return TitleLink(text: name, url: page.url)
     }
 
     @ViewBuilder
@@ -129,7 +165,7 @@ struct PhoneDetailSheet: View {
             // Offline, only a finished download plays.
             if !offline || record?.isDone == true {
                 ActionRow {
-                    Button { actions.play(shown, inProgress) } label: { WideLabel(title: inProgress ? "Resume" : "Play", icon: "play.fill") }
+                    Button { actions.play(shown, inProgress) } label: { WideLabel(title: inProgress ? "Resume" : "Play", icon: "play.fill", primary: true) }
                         .phoneAction(primary: true)
                     if inProgress {
                         Button { actions.play(shown, false) } label: { WideLabel(title: "Start Over") }.phoneAction()
@@ -150,7 +186,10 @@ struct PhoneDetailSheet: View {
     }
 
     private func nextEpisode(_ next: BaseItem) -> some View {
-        Button { browser.openNext(next) } label: {
+        Button {
+            forward = true
+            withAnimation(.snappy) { browser.openNext(next) }
+        } label: {
             HStack(spacing: 12) {
                 Artwork(url: model.client?.primaryImageURL(for: next, maxHeight: 200), title: "", toneID: next.id)
                     .frame(width: 112, height: 63)
