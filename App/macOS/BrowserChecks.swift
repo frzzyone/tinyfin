@@ -93,7 +93,11 @@ struct BrowserChecks {
         window.contentView?.superview?.needsDisplay = true
     }
 
+    /// Animations stand still while the display is off, so scrolling has to go without.
+    static var running = false
+
     func run() async {
+        Self.running = true
         try? "".write(to: out, atomically: true, encoding: .utf8)
         await until { browser.pageRows.count > 1 && browser.tabs.count > 2 }
         guard let window = search.field?.window else { return check("window", false) }
@@ -238,7 +242,14 @@ struct BrowserChecks {
                 check("a double-click on a series only opens it", browser.pages.count == 1 && browser.pages.last?.seriesID != nil
                       && browser.quickLook == nil && NSApp.windows.filter(\.isVisible).count == 1, state)
                 await settle(2)
-                browser.selection = BrowserSelection(row: "episodes", index: 0)
+                // Down to the last episode and back up: the page's top shows, the gap over the picture too.
+                let last = (browser.pageRows.first { $0.id == "episodes" }?.count ?? 1) - 1
+                browser.outline(BrowserSelection(row: "episodes", index: last))
+                await settle()
+                browser.outline(BrowserSelection(row: "episodes", index: 0))
+                await settle()
+                let scrolled = find(NSScrollView.self, in: window.contentView).map(\.documentVisibleRect.minY)
+                check("the picture stays level with Home's", !scrolled.isEmpty && scrolled.allSatisfy { $0 == 0 }, "scrolled by \(scrolled)")
                 await up()
                 check("↑ from the episodes reaches the season menu", browser.selection?.row == "season", state)
                 await escape()

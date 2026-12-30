@@ -35,12 +35,14 @@ struct SeriesPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        header(height: HeroSize.height(in: geo.size, least: 392)).id(Self.topID)
+                        header(height: HeroSize.height(in: geo.size, least: 392))
                         if let show { episodes(show, fit) }
                     }
                     .padding(.horizontal, BrowserStyle.sidePadding)
                     .padding(.top, 6)
                     .padding(.bottom, 32)
+                    // With the gap over the picture, or scrolling to the top lifts it above Home's.
+                    .id(Self.topID)
                 }
                 .onChange(of: fit.columns, initial: true) { _, now in columns = now; publishRows() }
                 .onChange(of: show?.episodes) { _, _ in publishRows() }

@@ -200,7 +200,11 @@ struct WindowHandle: NSViewRepresentable {
 /// Scrolls to the outline, at once with Reduce Motion on.
 @MainActor
 func scrollToOutline(_ scroll: () -> Void) {
-    withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeInOut(duration: 0.2), scroll)
+    var still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    #if DEBUG
+    still = still || BrowserChecks.running
+    #endif
+    withAnimation(still ? nil : .easeInOut(duration: 0.2), scroll)
 }
 
 /// The outline on the control, or the segment, the arrow keys are on.
