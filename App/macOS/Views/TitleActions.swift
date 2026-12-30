@@ -152,13 +152,6 @@ private struct MenuIcons: ViewModifier {
     }
 }
 
-extension BaseItem {
-    /// An episode's series, open at its season.
-    var seriesPage: BrowserPage? {
-        seriesId.map { .series(BaseItem(id: $0, name: seriesName, type: .series), seasonId: seasonId) }
-    }
-}
-
 extension View {
     /// `rowID`: the keyboard row the card is in, for the outline to follow a quick look opened here.
     func titleMenu(_ item: BaseItem, in row: [BaseItem], rowID: String? = nil) -> some View {

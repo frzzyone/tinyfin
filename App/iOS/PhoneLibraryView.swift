@@ -1,124 +1,146 @@
 import JellyfinKit
 import SwiftUI
 
-/// A library tab: today's discovery rows for the library, filter pills, genres, and a
-/// three-column poster grid that pages as it scrolls.
+/// A library tab, the search results (no `parentId`, a search term), or the titles a link leads to
+/// (`list`): the filter and genre menus, today's discovery rows for the library, and a poster grid
+/// that pages as it scrolls.
 struct PhoneLibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(BrowserModel.self) private var browser
+    @Environment(\.dynamicTypeSize) private var typeSize
     let parentId: String?
     let title: String
     var searchTerm = ""
-    /// Search draws its own header (with the field) above the results.
-    var showsHeader = true
     /// The library itself, for its discovery rows (none in search results).
     var library: BaseItem?
-    let onPlay: (BaseItem, Bool) -> Void
+    /// A person's, a genre's or similar titles, which have no filters.
+    var list: TitleList?
     @State private var grid: LibraryGridModel?
     @State private var discovery: HomeModel?
     @State private var genres: [NameGuidPair] = []
+    /// The discovery rows have arrived (or there are none): the grid under them waits, or it would
+    /// move down under a finger about to tap.
+    @State private var settled = false
+
+    private static let allGenres = ""
+
+    /// Not once a filter or a genre is picked: the rows aren't filtered, and would hide the answer.
+    private var discoveryRows: [HomeRow] {
+        guard let discovery, let grid, grid.filter == .unwatched, grid.genreId == nil else { return [] }
+        return discovery.visibleRows
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             page
-                // Search results start at their top; a library's filters sit in the page, which stays.
+                // Another search starts at its top; a library's menus sit in the page, which stays.
                 .onChange(of: grid?.lists) { _, _ in if parentId == nil { proxy.scrollTo("top", anchor: .top) } }
         }
     }
 
     private var page: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if showsHeader { PhoneHeader(title: title) }
+            VStack(alignment: .leading, spacing: 18) {
                 if let grid {
-                    if let total = grid.total {
-                        Text(grid.items.count < total ? "\(grid.items.count) of \(total)" : "\(total)")
-                            .scaledFont(size: 13).foregroundStyle(BrowserStyle.muted)
-                            .padding(.horizontal, PhoneStyle.side).padding(.top, showsHeader ? -6 : 0)
-                    }
-                    if let discovery {
-                        ForEach(discovery.visibleRows) { row in
+                    if list == nil { menus(grid) }
+                    if settled {
+                        ForEach(discoveryRows) { row in
                             if let error = row.error {
-                                InlineError(message: error) { Task { await discovery.load() } }
+                                InlineError(message: error) { Task { await discovery?.load() } }
                             } else {
-                                PhoneRow(title: row.title, subtitle: row.subtitle, items: row.items, shape: row.shape)
-                                    .padding(.bottom, 14)
+                                PhoneRow(title: row.title, subtitle: row.subtitle, items: row.items, shape: row.shape) {}
                             }
                         }
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !discoveryRows.isEmpty {
+                                Text("All unwatched").scaledFont(size: 19, weight: .semibold).foregroundStyle(BrowserStyle.text)
+                                    .padding(.horizontal, PhoneStyle.side)
+                            }
+                            PhoneGrid(grid: grid, isList: list != nil)
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(40)
                     }
-                    filters(grid)
-                    PhoneGrid(grid: grid)
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(40)
                 }
             }
+            .padding(.top, 6)
             .padding(.bottom, 24)
             .id("top")
         }
         .background(BrowserStyle.ground)
         .scrollDismissesKeyboard(.immediately)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle(title)
+        // A tab's title sits in the bar itself, as high as Home's and Downloads'; a page's under Back.
+        .toolbarTitleDisplayMode(list == nil ? .inlineLarge : .large)
         .task {
             guard grid == nil, let service = model.library else { return }
-            let grid = LibraryGridModel(parentId: parentId, filter: parentId == nil ? .az : .unwatched) { try await service.items($0) }
+            let list = list
+            let grid = LibraryGridModel(parentId: parentId, filter: library == nil ? .az : .unwatched) { query in
+                if let list { return try await list.fetch(query, from: service) }
+                return try await service.items(query)
+            }
             self.grid = grid
             let discovery = library.map { HomeModel(service: service, library: $0) }
             self.discovery = discovery
-            async let genreList = (try? service.genres(libraryId: parentId)) ?? []
+            settled = discovery == nil
+            async let genreList = list == nil ? (try? service.genres(libraryId: parentId)) ?? [] : []
             async let rows: Void = discovery?.load() ?? ()
             if searchTerm.isEmpty { await grid.loadMore() } else { await grid.apply(searchTerm: searchTerm) }
-            genres = await genreList
             await rows
+            settled = true
+            genres = await genreList
         }
         .task(id: searchTerm) {
+            // Typing: wait for a pause before asking the server.
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await grid?.apply(searchTerm: searchTerm)
         }
+        .onChange(of: browser.lastUpdate) { _, item in
+            guard let item else { return }
+            grid?.update(item)
+            discovery?.update(item)
+        }
     }
 
-    private func filters(_ grid: LibraryGridModel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            pills {
-                ForEach(LibraryFilter.allCases) { filter in
-                    Pill(title: filter.title, on: grid.filter == filter) { Task { await grid.apply(filter: filter) } }
-                }
+    private func menus(_ grid: LibraryGridModel) -> some View {
+        // Under each other once the text is too big to share the width.
+        (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
+            ChoiceMenu(label: "Filter", options: LibraryFilter.allCases.map { .init(value: $0, title: $0.title) }, selected: grid.filter) { filter in
+                Task { await grid.apply(filter: filter) }
             }
             if !genres.isEmpty {
-                pills {
-                    ForEach(genres) { genre in
-                        Pill(title: genre.name ?? "?", on: grid.genreId == genre.id) {
-                            Task { await grid.apply(genreId: grid.genreId == genre.id ? nil : genre.id) }
-                        }
-                    }
+                ChoiceMenu(label: "Genre",
+                           options: [.init(value: Self.allGenres, title: "All genres")] + genres.map { .init(value: $0.id, title: $0.name ?? "?") },
+                           selected: grid.genreId ?? Self.allGenres) { id in
+                    Task { await grid.apply(genreId: id == Self.allGenres ? nil : id) }
                 }
             }
         }
-        .padding(.bottom, 6)
-    }
-
-    private func pills<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8, content: content).padding(.horizontal, PhoneStyle.side)
-        }
+        .padding(.horizontal, PhoneStyle.side)
     }
 }
 
-/// Three posters across, loading more near the end.
+/// Three posters across, or two stills for a list of episodes, loading more near the end.
 struct PhoneGrid: View {
-    @Environment(BrowserModel.self) private var browser
     let grid: LibraryGridModel
-    /// Browsing is portrait-only, so the card width follows the screen.
-    private let width = (UIScreen.main.bounds.width - PhoneStyle.side * 2 - 20) / 3
+    /// The titles a link leads to, not a library's or a search's.
+    var isList = false
+
+    /// A guest star's list is episodes, whose pictures are wide.
+    private var stills: Bool { isList && grid.items.first?.type == .episode }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 10, alignment: .top), count: 3),
+        let columns = stills ? 2 : 3
+        // Browsing is portrait-only, so the card width follows the screen.
+        let width = (UIScreen.main.bounds.width - PhoneStyle.side * 2 - CGFloat(columns - 1) * 10) / CGFloat(columns)
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 10, alignment: .top), count: columns),
                   alignment: .leading, spacing: 14) {
             ForEach(grid.items) { item in
-                Button { browser.openQuickLook(item, in: grid.items) } label: {
-                    ItemCard(item: item, shape: .poster, selected: false, width: width)
-                }
-                .buttonStyle(.plain)
-                .task { await grid.itemAppeared(item) }
+                PhoneCard(item: item, row: grid.items, shape: stills ? .still : .poster, width: width)
+                    .task { await grid.itemAppeared(item) }
             }
         }
         .padding(.horizontal, PhoneStyle.side)
@@ -127,15 +149,18 @@ struct PhoneGrid: View {
         } else if grid.isLoading {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if grid.items.isEmpty {
-            Text(grid.searchTerm.isEmpty ? "Nothing here with these filters." : "Nothing matches \u{201C}\(grid.searchTerm)\u{201D}.")
-                .foregroundStyle(BrowserStyle.muted).frame(maxWidth: .infinity).padding(40)
+            if !isList, !grid.searchTerm.isEmpty {
+                ContentUnavailableView.search(text: grid.searchTerm)
+            } else {
+                Text(isList ? "Nothing else in your libraries." : "Nothing here with these filters.")
+                    .foregroundStyle(BrowserStyle.muted).frame(maxWidth: .infinity).padding(40)
+            }
         }
     }
 }
 
 /// Search across every library, as you type.
 struct PhoneSearchView: View {
-    let onPlay: (BaseItem, Bool) -> Void
     #if DEBUG
     @State private var text = ProcessInfo.processInfo.environment["TJ_BROWSER_SEARCH"] ?? ""   // screenshot hook
     #else
@@ -143,54 +168,19 @@ struct PhoneSearchView: View {
     #endif
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            PhoneHeader(title: "Search")
-            field
+        Group {
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
-                Text("Search films and series by title.")
-                    .foregroundStyle(BrowserStyle.muted)
+                ContentUnavailableView { Text("Find films and series by title").scaledFont(size: 16).foregroundStyle(BrowserStyle.muted) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(BrowserStyle.ground)
+                    .navigationTitle("Search")
+                    .toolbarTitleDisplayMode(.inlineLarge)
             } else {
-                PhoneLibraryView(parentId: nil, title: "Search", searchTerm: text, showsHeader: false, onPlay: onPlay)
+                PhoneLibraryView(parentId: nil, title: "Search", searchTerm: text)
             }
         }
-        .background(BrowserStyle.ground)
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    /// The system search field lives in the navigation bar, which these pages hide to match Home.
-    private var field: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(BrowserStyle.muted)
-            TextField("Title", text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .foregroundStyle(BrowserStyle.muted)
-                    .accessibilityLabel("Clear")
-            }
-        }
-        .scaledFont(size: 16)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .frame(minHeight: 40)
-        .background(BrowserStyle.raised, in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, PhoneStyle.side)
-    }
-}
-
-/// A tab's title, drawn like Home's header instead of a navigation bar's large title (which
-/// leaves an empty bar above it).
-struct PhoneHeader: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .scaledFont(size: 26, weight: .bold)
-            .foregroundStyle(BrowserStyle.text)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .padding(.horizontal, PhoneStyle.side)
-            .padding(.top, 8)
+        .searchable(text: $text, prompt: "Films and series")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
     }
 }

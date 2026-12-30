@@ -80,6 +80,25 @@ enum BrowserPage: Hashable {
     }
 }
 
+extension [BrowserPage] {
+    /// With `page` opened on top. A series already on top isn't opened again: only another season
+    /// asked for changes it.
+    func opening(_ page: BrowserPage) -> [BrowserPage] {
+        if case .series(let new, let season) = page, case .series(let shown, _)? = last, new.id == shown.id {
+            guard let season else { return self }
+            return dropLast() + [.series(shown, seasonId: season)]
+        }
+        return last == page ? self : self + [page]
+    }
+}
+
+extension BaseItem {
+    /// An episode's series, open at its season.
+    var seriesPage: BrowserPage? {
+        seriesId.map { .series(BaseItem(id: $0, name: seriesName, type: .series), seasonId: seasonId) }
+    }
+}
+
 /// A word in the quick look or on a series page that leads somewhere.
 struct TitleLink: Equatable {
     let text: String
@@ -114,7 +133,7 @@ extension BaseItem {
         func web(_ text: String, _ link: WebLink?) {
             // Whatever the server's metadata holds, only a web address is opened.
             guard let url = link?.url.flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-            links.append(TitleLink(text: text + " ↗", url: url))
+            links.append(TitleLink(text: text + "\u{00A0}↗", url: url))
         }
         web("Trailer", remoteTrailers?.first)
         web("IMDb", externalUrls?.first { $0.name == "IMDb" })

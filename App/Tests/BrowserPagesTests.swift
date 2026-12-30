@@ -24,7 +24,7 @@ final class BrowserPagesTests: XCTestCase {
         XCTAssertEqual(film.genreLinks.map(\.text), ["Crime", "Drama", "Thriller"])
         XCTAssertEqual(film.castLinks.map(\.text), ["Al Pacino"], "once, whatever the roles")
         XCTAssertEqual(film.directorLinks.map(\.text), ["Michael Mann"])
-        XCTAssertEqual(film.seeAlsoLinks.map(\.text), ["More Like This", "IMDb ↗"], "only web addresses are opened")
+        XCTAssertEqual(film.seeAlsoLinks.map(\.text), ["More Like This", "IMDb\u{00A0}↗"], "only web addresses are opened")
         XCTAssertEqual(item("e", type: .episode).seeAlsoLinks, [])
     }
 
@@ -72,5 +72,67 @@ final class BrowserPagesTests: XCTestCase {
         var episode = item("e4", type: .episode)
         episode.seriesId = "silo"
         XCTAssertEqual(TitleMenuEntry.entries(for: episode, prefs: [:]), [[.play, .quickLook], [.goToSeries], [.markWatched]])
+    }
+}
+
+final class PhoneMenuEntryTests: XCTestCase {
+    private func item(_ type: ItemKind, position: Double? = nil, played: Bool = false, seriesId: String? = nil) -> BaseItem {
+        var item = BaseItem(id: "i", name: "Title", type: type)
+        item.seriesId = seriesId
+        item.userData = UserItemData(playbackPositionTicks: position.map { Int64($0 * 10_000_000) }, played: played)
+        return item
+    }
+
+    private func record(_ item: BaseItem, _ status: DownloadRecord.Status) -> DownloadRecord {
+        DownloadRecord(item: item, kind: .user, status: status, isCopy: false, mediaFile: "media", expectedBytes: 1)
+    }
+
+    func testAFilmOffersPlayingMarkingAndDownloading() {
+        XCTAssertEqual(PhoneMenuEntry.entries(for: item(.movie), download: nil, offline: false), [[.play], [.markWatched, .download]])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: item(.movie, position: 600), download: nil, offline: false),
+                       [[.resume, .startOver], [.markWatched, .download]])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: item(.movie, played: true), download: nil, offline: false),
+                       [[.play], [.markUnwatched, .download]])
+    }
+
+    func testAnEpisodeLeadsToItsSeriesExceptOnItsPage() {
+        let episode = item(.episode, seriesId: "s")
+        XCTAssertEqual(PhoneMenuEntry.entries(for: episode, download: nil, offline: false), [[.play], [.goToSeries], [.markWatched, .download]])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: episode, download: nil, offline: false, inSeries: "s"), [[.play], [.markWatched, .download]])
+    }
+
+    func testASeriesOpensAndIsNotDownloaded() {
+        XCTAssertEqual(PhoneMenuEntry.entries(for: item(.series), download: nil, offline: false), [[.open], [.markWatched]])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: item(.series), download: nil, offline: true), [[.open]])
+    }
+
+    func testADownloadIsCancelledTriedAgainOrDeleted() {
+        let film = item(.movie)
+        func state(_ status: DownloadRecord.Status) -> [PhoneMenuEntry]? {
+            PhoneMenuEntry.entries(for: film, download: record(film, status), offline: false).last
+        }
+        XCTAssertEqual(state(.queued), [.markWatched, .cancelDownload])
+        XCTAssertEqual(state(.downloading), [.markWatched, .cancelDownload])
+        XCTAssertEqual(state(.failed("no")), [.markWatched, .tryAgain, .cancelDownload])
+        XCTAssertEqual(state(.done), [.markWatched, .deleteDownload])
+    }
+
+    func testOfflineOnlyADownloadPlaysAndNothingIsMarked() {
+        let film = item(.movie)
+        XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: record(film, .done), offline: true), [[.play], [.deleteDownload]])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: nil, offline: true), [])
+        XCTAssertEqual(PhoneMenuEntry.entries(for: film, download: record(film, .downloading), offline: true), [[.cancelDownload]])
+    }
+}
+
+final class PageStackTests: XCTestCase {
+    func testASeriesOnTopIsNotOpenedTwice() {
+        let silo = BaseItem(id: "silo", name: "Silo", type: .series)
+        let one: [BrowserPage] = [].opening(.series(silo, seasonId: nil))
+        XCTAssertEqual(one.opening(.series(silo, seasonId: nil)), one)
+        XCTAssertEqual(one.opening(.series(silo, seasonId: "s2")), [.series(silo, seasonId: "s2")], "another season asked for")
+        let genre = BrowserPage.titles(.genre(id: "g", name: "Drama"))
+        XCTAssertEqual(one.opening(genre).opening(genre), one + [genre])
+        XCTAssertEqual(one.opening(genre).opening(.series(silo, seasonId: nil)).count, 3, "Back leads through the genre")
     }
 }

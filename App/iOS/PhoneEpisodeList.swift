@@ -1,32 +1,19 @@
 import JellyfinKit
 import SwiftUI
 
-/// The series page's season pills (Mac and iPhone; the TV has its own focus pills). A watched
-/// season carries a check.
-struct SeasonPills: View {
-    let series: SeriesModel
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(series.seasons) { season in
-                    Pill(title: season.displayName, on: season.id == series.season?.id,
-                         icon: season.userData?.played == true ? "checkmark" : nil) {
-                        Task { await series.select(season) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// The picked season's episodes as rows, scrolled once to the next-up episode.
+/// The picked season's episodes as rows, scrolled once to the next-up episode when it is further
+/// down than the page shows at its top.
 struct EpisodeList: View {
     let series: SeriesModel
-    var stillWidth: CGFloat = 160
     let onOpen: (BaseItem) -> Void
     let onPlay: (BaseItem) -> Void
     @State private var scrolled = false
+
+    /// The next episode, unless it is one of the first three: those show under the page's top.
+    private var target: String? {
+        guard let id = series.scrollTarget, let index = series.episodes.firstIndex(where: { $0.id == id }), index > 2 else { return nil }
+        return id
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -35,12 +22,13 @@ struct EpisodeList: View {
                     InlineError(message: error) { Task { await series.load() } }
                 }
                 ForEach(series.episodes) { episode in
-                    EpisodeRow(episode: episode, stillWidth: stillWidth, onOpen: { onOpen(episode) }, onPlay: { onPlay(episode) })
+                    EpisodeRow(episode: episode, onOpen: { onOpen(episode) }, onPlay: { onPlay(episode) })
+                        .phoneTitleMenu(episode, inSeries: series.series.id)
                         .id(episode.id)
                 }
             }
-            .task(id: series.scrollTarget) {
-                guard !scrolled, let target = series.scrollTarget else { return }
+            .task(id: target) {
+                guard !scrolled, let target else { return }
                 #if DEBUG
                 // Screenshot hook: TJ_SERIES_TOP=1 stays at the top of the page.
                 if ProcessInfo.processInfo.environment["TJ_SERIES_TOP"] != nil { return }
@@ -57,22 +45,15 @@ struct EpisodeList: View {
 
 /// An episode: its still with progress, a watched check and a play button, "4 · Title", runtime or
 /// time left, and two lines of overview. The row opens the episode's details; the still's button
-/// plays it. On the iPhone, the download control sits beside it and offline it dims unless downloaded.
+/// plays it. The download control sits beside it, and offline it dims unless downloaded.
 struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
     let episode: BaseItem
-    var stillWidth: CGFloat = 160
     let onOpen: () -> Void
     let onPlay: () -> Void
-    @State private var hovering = false
 
-    private var notDownloaded: Bool {
-        #if os(iOS)
-        model.isNotDownloadedOffline(episode)
-        #else
-        false
-        #endif
-    }
+    private static let stillWidth: CGFloat = 150
+    private var notDownloaded: Bool { model.isNotDownloadedOffline(episode) }
 
     private var fraction: Double? {
         guard let pct = episode.userData?.playedPercentage, pct > 0, episode.userData?.played != true else { return nil }
@@ -88,14 +69,14 @@ struct EpisodeRow: View {
         // button takes no taps.
         HStack(alignment: .top, spacing: 12) {
             Artwork(url: model.client?.primaryImageURL(for: episode, maxHeight: 270), title: title, toneID: episode.id)
-                .frame(width: stillWidth, height: stillWidth * 9 / 16)
+                .frame(width: Self.stillWidth, height: Self.stillWidth * 9 / 16)
                 .overlay(alignment: .bottom) { if let fraction { ProgressLine(fraction: fraction) } }
                 // On the still's corner as on posters: beside the title it looked like the
                 // download control's Downloaded check.
                 .overlay(alignment: .topTrailing) {
                     if episode.userData?.played == true {
                         Image(systemName: "checkmark")
-                            .scaledFont(size: 10, weight: .heavy)
+                            .font(.system(size: 10, weight: .heavy))   // in a fixed circle
                             .foregroundStyle(BrowserStyle.ground)
                             .frame(width: 20, height: 20)
                             .background(BrowserStyle.accent, in: Circle())
@@ -106,35 +87,20 @@ struct EpisodeRow: View {
                 .overlay { if notDownloaded { BrowserStyle.ground.opacity(0.6) } }
                 .clipShape(RoundedRectangle(cornerRadius: BrowserStyle.corner))
                 .overlay {
-                    if hovering {
-                        RoundedRectangle(cornerRadius: BrowserStyle.corner).stroke(.white.opacity(0.45), lineWidth: 1.5)
-                    }
-                }
-                .overlay {
                     if !notDownloaded {
                         // The whole still plays, not just the circle.
                         Button(action: onPlay) {
                             Image(systemName: "play.fill")
                                 .scaledFont(size: 14, weight: .bold)
                                 .foregroundStyle(BrowserStyle.text)
-                                .frame(width: 40, height: 40)
-                                .background(.black.opacity(hovering ? 0.8 : 0.55), in: Circle())
+                                .frame(width: 36, height: 36)
+                                .background(.black.opacity(0.55), in: Circle())
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(fraction == nil ? "Play \(episode.displayName)" : "Resume \(episode.displayName)")
                     }
-                }
-                // The cards' hover lift (ItemCard); the iPhone never hovers.
-                .shadow(color: .black.opacity(hovering ? 0.5 : 0), radius: hovering ? 12 : 0, y: hovering ? 6 : 0)
-                .scaleEffect(hovering ? 1.04 : 1)
-                .animation(.easeOut(duration: 0.15), value: hovering)
-                .onPointerHover { over in
-                    hovering = over && !notDownloaded
-                    #if os(macOS)
-                    if over { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                    #endif
                 }
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -152,10 +118,9 @@ struct EpisodeRow: View {
                 .opacity(notDownloaded ? 0.6 : 1)
             }
             .buttonStyle(.plain)
-            #if os(iOS)
             DownloadControl(item: episode, style: .icon)
-            #endif
         }
+        .contentShape(Rectangle())
     }
 
     private var detail: String {

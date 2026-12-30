@@ -285,13 +285,8 @@ final class BrowserModel {
     /// Opens `page` above the one showing; the same page again only closes the quick look.
     func open(_ page: BrowserPage) {
         closeQuickLook()
-        if case .series(let new, let season)? = Optional(page), case .series(let shown, _)? = pages.last, new.id == shown.id {
-            // The series is already showing: only another season asked for is a change.
-            guard let season else { return }
-            pages[pages.count - 1] = .series(shown, seasonId: season)
-        } else if pages.last != page {
-            pages.append(page)
-        }
+        let opened = pages.opening(page)
+        if opened != pages { pages = opened }
     }
 
     /// One page back; false on the tab itself.

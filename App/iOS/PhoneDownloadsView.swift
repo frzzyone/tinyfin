@@ -18,12 +18,18 @@ struct DownloadControl: View {
         Group {
             if case .failed(let reason)? = record?.status, style == .wide {
                 VStack(spacing: 6) {
-                    capsule { Text("Try again") }
+                    Button(action: tap) { WideLabel(title: label) }.phoneAction()
                     Text(reason).scaledFont(size: 13).foregroundStyle(Color(red: 1, green: 0.54, blue: 0.5))
                         .multilineTextAlignment(.center)
                 }
             } else if style == .wide {
-                capsule { HStack(spacing: 8) { icon; Text(label) } }
+                Button(action: tap) {
+                    // Beside the ring the percentage says it; the whole of it doesn't fit half the page.
+                    HStack(spacing: 8) { icon; Text(percent ?? label) }
+                        .scaledFont(size: 16).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                }
+                .phoneAction()
+                .accessibilityLabel(label)
             } else {
                 Button(action: tap) { icon.frame(width: 44, height: 44) }
                     .buttonStyle(.plain)
@@ -40,17 +46,6 @@ struct DownloadControl: View {
         }
     }
 
-    private func capsule(@ViewBuilder _ content: () -> some View) -> some View {
-        Button(action: tap) {
-            content()
-                .scaledFont(size: 15)
-                .foregroundStyle(record == nil || record?.isDone == true ? BrowserStyle.text : BrowserStyle.dim)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .overlay(Capsule().stroke(BrowserStyle.line))
-        }
-    }
-
     private func tap() {
         switch record?.status {
         case nil: Task { await downloads.download(item) }
@@ -59,18 +54,20 @@ struct DownloadControl: View {
         }
     }
 
+    private var percent: String? {
+        guard let record, record.status == .downloading, !downloads.waitingForWiFi else { return nil }
+        return "\(Int(downloads.fraction(record) * 100))%"
+    }
+
     private var label: String {
-        guard let record else {
-            guard let size = DownloadSize.estimate(item) else { return "Download" }
-            return "Download · \(DownloadSize.isOriginal(item) ? "" : "~")\(Self.size(size))"
-        }
+        guard let record else { return "Download" }
         switch record.status {
-        case .done: return "Downloaded · \(Self.size(record.receivedBytes))"
-        case .failed: return "Try again"
+        case .done: return "Downloaded"
+        case .failed: return "Try Again"
         case .queued, .downloading:
             if downloads.waitingForWiFi { return "Waiting for Wi-Fi" }
             if record.status == .queued { return "Queued" }
-            return "Downloading · \(Int(downloads.fraction(record) * 100))%"
+            return "Downloading · \(percent ?? "")"
         }
     }
 
@@ -137,7 +134,7 @@ struct PhoneDownloadsView: View {
         Group {
             if records.isEmpty {
                 VStack(spacing: 0) {
-                header.padding(.horizontal, 20).padding(.top, 8)
+                header.padding(.horizontal, PhoneStyle.side).padding(.top, 8)
                 VStack(spacing: 12) {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 44)).foregroundStyle(BrowserStyle.line)
                     Text("Nothing downloaded yet").scaledFont(size: 20, weight: .semibold)
@@ -152,18 +149,19 @@ struct PhoneDownloadsView: View {
                 List {
                     Section {
                     } header: {
-                        header.listRowInsets(EdgeInsets())
+                        header.listRowInsets(EdgeInsets(top: 0, leading: PhoneStyle.side, bottom: 0, trailing: PhoneStyle.side))
                     }
                     if !films.isEmpty {
-                        Section("Films") {
+                        Section {
                             ForEach(films) { record in
                                 DownloadRow(record: record, title: record.item.displayName, onPlay: onPlay)
                             }
                             .onDelete { delete(films, $0) }
-                        }
+                        } header: { Text("Films") }
+                        .listSectionSeparator(.hidden)
                     }
                     if !series.isEmpty {
-                        Section("Series") {
+                        Section {
                             ForEach(series, id: \.id) { group in
                                 NavigationLink(value: group.id) {
                                     SeriesDownloadRow(episodes: group.episodes)
@@ -173,12 +171,14 @@ struct PhoneDownloadsView: View {
                             .onDelete { offsets in
                                 for offset in offsets { series[offset].episodes.forEach { model.downloads.delete($0.id) } }
                             }
-                        }
+                        } header: { Text("Series") }
+                        .listSectionSeparator(.hidden)
                     }
                     if model.car.state != .none {
-                        Section("Car") { CarSection() }
+                        Section { CarSection() } header: { Text("Car") }.listSectionSeparator(.hidden)
                     }
                 }
+                .listStyle(.grouped)   // the rows line up with the page's title
                 .scrollContentBackground(.hidden)
                 .navigationDestination(for: String.self) { seriesId in
                     PhoneDownloadedSeriesView(seriesId: seriesId, onPlay: onPlay)
@@ -265,6 +265,7 @@ struct PhoneDownloadedSeriesView: View {
                     .scaledFont(size: 12.5).foregroundStyle(BrowserStyle.muted)
             }
         }
+        .listStyle(.grouped)   // the rows line up with the page's title
         .scrollContentBackground(.hidden)
         .background(BrowserStyle.ground)
         .navigationTitle(episodes.first?.item.seriesName ?? "Series")
@@ -372,10 +373,8 @@ struct PhoneOfflineNote: View {
                 Text("You're offline").scaledFont(size: 15, weight: .semibold).foregroundStyle(BrowserStyle.text)
                 Text("Can't reach \(server). Showing what this iPhone last loaded; downloads play as usual.")
                     .scaledFont(size: 13).foregroundStyle(BrowserStyle.dim)
-                Button(action: onRetry) {
-                    Text("Try again").scaledFont(size: 15).foregroundStyle(BrowserStyle.text)
-                        .padding(.horizontal, 18).frame(minHeight: 44).overlay(Capsule().stroke(BrowserStyle.line))
-                }
+                Button(action: onRetry) { Text("Try Again").scaledFont(size: 15) }
+                    .buttonStyle(.bordered).tint(.white).foregroundStyle(BrowserStyle.text).buttonBorderShape(.capsule)
                 .padding(.top, 4)
             }
             Spacer(minLength: 0)
@@ -458,7 +457,7 @@ struct CarSection: View {
                 line("Car box is full", detail: free)
             case .failed(let reason):
                 line(reason)
-                button("Try again") { Task { await car.sync(interactive: true) } }
+                button("Try Again") { Task { await car.sync(interactive: true) } }
             case let .needsPairing(pairing, problem):
                 if pairing {
                     line("Enter the code shown on the car screen")
@@ -517,10 +516,7 @@ struct CarSection: View {
     }
 
     private func button(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).scaledFont(size: 15).foregroundStyle(BrowserStyle.text)
-                .padding(.horizontal, 18).frame(minHeight: 44).overlay(Capsule().stroke(BrowserStyle.line))
-        }
-        .buttonStyle(.plain)
+        Button(action: action) { Text(title).scaledFont(size: 15) }
+            .buttonStyle(.bordered).tint(.white).foregroundStyle(BrowserStyle.text).buttonBorderShape(.capsule)
     }
 }

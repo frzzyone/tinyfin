@@ -6,6 +6,8 @@ struct Artwork: View {
     let url: URL?
     let title: String
     let toneID: String
+    /// Shown when `url` can't be loaded: offline, the smaller picture a card already saved.
+    var fallback: URL?
     @State private var image: Image?
 
     var body: some View {
@@ -27,13 +29,17 @@ struct Artwork: View {
             // poster was lost. An artwork URL carries the image's tag, so a saved copy is never stale.
             .task(id: url) {
                 image = nil
-                guard let url, let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)) else { return }
-                #if os(macOS)
-                image = NSImage(data: data).map(Image.init(nsImage:))
-                #else
-                image = UIImage(data: data).map(Image.init(uiImage:))
-                #endif
+                for url in [url, fallback].compactMap({ $0 }) where image == nil && !Task.isCancelled { image = await Self.load(url) }
             }
+    }
+
+    private static func load(_ url: URL) async -> Image? {
+        guard let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)) else { return nil }
+        #if os(macOS)
+        return NSImage(data: data).map(Image.init(nsImage:))
+        #else
+        return UIImage(data: data).map(Image.init(uiImage:))
+        #endif
     }
 }
 
@@ -168,66 +174,6 @@ struct ItemCard: View {
         }
         .frame(width: size.width, alignment: .leading)
         .contentShape(Rectangle())
-        .onPointerHover { hovering = $0 }
-    }
-}
-
-/// A one-click filter or genre.
-struct Pill: View {
-    let title: String
-    let on: Bool
-    /// Outlined by the arrow keys.
-    var keyed = false
-    /// A symbol before the title (a watched season's check).
-    var icon: String? = nil
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).scaledFont(size: 11, weight: .bold) }
-                Text(title)
-            }
-                .scaledFont(size: 13)
-                .foregroundStyle(on ? BrowserStyle.ground : (hovering ? BrowserStyle.text : BrowserStyle.dim))
-                .padding(.horizontal, 13).padding(.vertical, 6)
-                .frame(minHeight: 30)
-                .background(on ? BrowserStyle.text : (hovering ? BrowserStyle.raised : .clear), in: Capsule())
-                .overlay(Capsule().stroke(on ? BrowserStyle.text : BrowserStyle.line))
-                .overlay { if keyed { Capsule().stroke(BrowserStyle.text, lineWidth: 2).padding(-3) } }
-        }
-        .buttonStyle(.plain)
-        .onPointerHover { hovering = $0 }
-    }
-}
-
-/// The amber primary action and its quiet siblings.
-struct ActionButton: View {
-    enum Role { case primary, secondary }
-    let title: String
-    var icon: String? = nil
-    var role: Role = .secondary
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if let icon { Image(systemName: icon).scaledFont(size: 13, weight: .bold) }
-                Text(title)
-            }
-            .scaledFont(size: 15, weight: role == .primary ? .semibold : .regular)
-            .lineLimit(1)
-            .fixedSize()
-            .foregroundStyle(role == .primary ? BrowserStyle.ground : BrowserStyle.text)
-            .padding(.horizontal, role == .primary ? 22 : 18).padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .background(role == .primary ? BrowserStyle.accent : (hovering ? .white.opacity(0.08) : .clear), in: Capsule())
-            .overlay(Capsule().stroke(role == .primary ? .clear : .white.opacity(hovering ? 0.5 : 0.28)))
-            .brightness(role == .primary && hovering ? 0.06 : 0)
-        }
-        .buttonStyle(.plain)
         .onPointerHover { hovering = $0 }
     }
 }
