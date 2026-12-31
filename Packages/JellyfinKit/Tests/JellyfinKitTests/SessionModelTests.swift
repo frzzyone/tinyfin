@@ -257,3 +257,87 @@ extension SessionModelTests {
         XCTAssertEqual(jsonBody(server.lastRequest(path: "/Users/AuthenticateWithQuickConnect"))["Secret"] as? String, "s2")
     }
 }
+
+// MARK: Answers that arrive after the user moved on
+
+extension SessionModelTests {
+    /// Waits until the server has been asked for `path` (the request is then on its way).
+    func asked(_ path: String) async {
+        for _ in 0..<200 where server.lastRequest(path: path) == nil {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertNotNil(server.lastRequest(path: path))
+    }
+
+    func isServerEntry(_ model: SessionModel) -> Bool {
+        if case .serverEntry = model.state { return true }
+        return false
+    }
+
+    func testASignInAnsweredAfterGoingBackDoesNotSignIn() async {
+        server.on("POST", "/Users/AuthenticateByName") { _ in
+            Thread.sleep(forTimeInterval: 0.3)
+            return (200, Data(#"{"User":{"Id":"u42","Name":"frank"},"AccessToken":"secret-token"}"#.utf8))
+        }
+        let model = makeModel()
+        await model.connect(address: server.baseURL.absoluteString)
+        async let signing: Void = model.signIn(username: "frank", password: "hunter2")
+        await asked("/Users/AuthenticateByName")
+        model.changeServer()                      // the user goes back to the server step
+        XCTAssertTrue(isServerEntry(model))
+        await signing
+        XCTAssertTrue(isServerEntry(model), "the late answer does not sign in: \(model.state)")
+        XCTAssertTrue(tokens.allTokens.isEmpty, "and its token is not kept")
+        XCTAssertNil(model.client)
+    }
+
+    func testAFailedSignInAnsweredAfterGoingBackShowsNothing() async {
+        server.on("POST", "/Users/AuthenticateByName") { _ in
+            Thread.sleep(forTimeInterval: 0.3)
+            return (401, Data())
+        }
+        let model = makeModel()
+        await model.connect(address: server.baseURL.absoluteString)
+        async let signing: Void = model.signIn(username: "frank", password: "nope")
+        await asked("/Users/AuthenticateByName")
+        model.changeServer()
+        await signing
+        XCTAssertTrue(isServerEntry(model), "not back on the sign-in step with its error: \(model.state)")
+    }
+
+    func testQuickConnectApprovedAfterGoingBackDoesNotSignIn() async {
+        approve(after: 0)
+        server.on("POST", "/Users/AuthenticateWithQuickConnect") { _ in
+            Thread.sleep(forTimeInterval: 0.3)
+            return (200, Data(#"{"User":{"Id":"u42","Name":"frank"},"AccessToken":"qc-token"}"#.utf8))
+        }
+        let model = await connectedModel()
+        async let polling: Void = model.runQuickConnect(pollInterval: .milliseconds(5))
+        await asked("/Users/AuthenticateWithQuickConnect")
+        model.changeServer()
+        await polling
+        XCTAssertTrue(isServerEntry(model), "the late answer does not sign in: \(model.state)")
+        XCTAssertTrue(tokens.allTokens.isEmpty)
+    }
+
+    func testALateRefusalForAnEarlierSignInLeavesTheNewOne() async throws {
+        let model = await signedInModel()
+        let earlier = try XCTUnwrap(model.client)
+        // The token is refused: back to the sign-in step, as before.
+        server.on("GET", "/Items/x", status: 401, json: "")
+        _ = try? await earlier.item(id: "x")
+        for _ in 0..<50 where { if case .signedIn = model.state { return true }; return false }() {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard case .signIn = model.state else { return XCTFail("\(model.state)") }
+
+        // The user signs in again; then a request of the earlier sign-in is refused, late.
+        await model.signIn(username: "frank", password: "hunter2")
+        guard case .signedIn = model.state else { return XCTFail("\(model.state)") }
+        _ = try? await earlier.item(id: "x")
+        try await Task.sleep(nanoseconds: 200_000_000)   // onUnauthorized hops to the main actor
+        guard case .signedIn = model.state else { return XCTFail("the new sign-in was thrown away: \(model.state)") }
+        XCTAssertEqual(tokens.allTokens, ["https://\(server.host)|u42": "secret-token"])
+        XCTAssertNotNil(model.client)
+    }
+}

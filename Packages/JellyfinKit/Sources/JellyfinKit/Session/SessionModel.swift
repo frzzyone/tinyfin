@@ -66,8 +66,13 @@ public final class SessionModel {
     private func makeClient(_ url: URL, token: String? = nil, userId: String? = nil) -> JellyfinClient {
         let client = JellyfinClient(baseURL: url, identity: identity, accessToken: token, userId: userId,
                                     session: urlSession)
-        client.onUnauthorized = { [weak self] in
-            Task { @MainActor in self?.handleUnauthorized() }
+        client.onUnauthorized = { [weak self, weak client] in
+            Task { @MainActor in
+                // Only the session's own client: a late 401 for a client since replaced (the user signed
+                // in again) says nothing about this session.
+                guard let self, let client, self.client === client else { return }
+                self.handleUnauthorized()
+            }
         }
         return client
     }
@@ -126,6 +131,13 @@ public final class SessionModel {
         state = .serverEntry(prefill: address, error: reason.errorDescription)
     }
 
+    /// Still on the sign-in step for this server: an answer that arrives after the user went back
+    /// (or was signed in another way) is not acted on.
+    private func isSigningIn(to server: ConnectedServer) -> Bool {
+        if case .signIn(let current, _, _) = state, current == server { return true }
+        return false
+    }
+
     public func signIn(username: String, password: String) async {
         guard case .signIn(let server, _, _) = state else { return }
         isBusy = true
@@ -133,10 +145,13 @@ public final class SessionModel {
         let client = makeClient(server.url)
         do {
             let result = try await client.authenticate(username: username, password: password)
+            guard isSigningIn(to: server) else { return }
             try finishSignIn(server: server, client: client, result: result)
         } catch JellyfinError.unauthorized {
+            guard isSigningIn(to: server) else { return }
             state = .signIn(server: server, username: username, error: JellyfinError.unauthorized.errorDescription)
         } catch {
+            guard isSigningIn(to: server) else { return }
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             state = .signIn(server: server, username: username, error: message)
         }
@@ -169,6 +184,7 @@ public final class SessionModel {
                 }
                 guard approved, stillSigningIn() else { continue }
                 let result = try await client.authenticate(quickConnectSecret: request.secret)
+                guard stillSigningIn() else { return }
                 try finishSignIn(server: server, client: client, result: result)
             }
         } catch is CancellationError {
