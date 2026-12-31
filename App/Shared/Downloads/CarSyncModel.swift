@@ -383,6 +383,11 @@ final class CarSyncModel {
 
     // MARK: What the Downloads tab shows
 
+    /// The Car section's line beside its spinner: looking for the box is not yet syncing with it.
+    var busyHeadline: String {
+        state == .searching ? "Looking for the car…" : "Syncing with the car…"
+    }
+
     /// The Car section's headline once a sync has run: sending, or what still keeps titles out of
     /// the car, and only then "up to date".
     var readyHeadline: String {

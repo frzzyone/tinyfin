@@ -252,6 +252,20 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(model.readyHeadline, "1 title is waiting for space in the car")
     }
 
+    func testLookingForTheCarIsNotCalledSyncing() async throws {
+        let (model, _) = try makeModel(["finch"])
+        let url = box.url
+        var seen: [String] = []
+        model.candidates = { [unowned model] in
+            seen.append("\(model.state == .searching ? "searching" : "other"): \(model.busyHeadline)")
+            return [url]
+        }
+        await model.sync(interactive: true)
+        XCTAssertEqual(seen.first, "searching: Looking for the car…", "the box is not found yet, so nothing is syncing")
+        XCTAssertEqual(model.state, .needsPairing(pairing: false, problem: nil))
+        XCTAssertEqual(model.busyHeadline, "Syncing with the car…", "once the box is found, the spinner's line is the sync's")
+    }
+
     func testQueuedWhileTheCarIsThere() async throws {
         let (model, downloads) = try makeModel(["finch"])
         model.transfer = nil

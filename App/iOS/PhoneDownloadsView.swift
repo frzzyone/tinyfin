@@ -463,7 +463,7 @@ struct CarSection: View {
             case .searching, .syncing:
                 HStack(spacing: 8) {
                     ProgressView()
-                    line("Syncing with the car…")
+                    line(car.busyHeadline)
                 }
             case .waitingForCar:
                 line("Waiting for the car", detail: "Downloads go to the car when it's on and this iPhone is open, or from your Sync to Car shortcut.")
