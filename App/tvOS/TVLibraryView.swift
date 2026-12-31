@@ -5,6 +5,7 @@ import SwiftUI
 /// and a poster grid that pages as focus moves down it.
 struct TVLibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.tvChanged) private var changed
     let parentId: String?
     let title: String
     var searchTerm = ""
@@ -77,6 +78,11 @@ struct TVLibraryView: View {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             await grid?.apply(searchTerm: searchTerm)
+        }
+        .onChange(of: changed.item) { _, item in
+            guard let item else { return }
+            grid?.update(item)
+            discovery?.update(item)
         }
     }
 

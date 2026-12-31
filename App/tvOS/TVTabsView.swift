@@ -17,6 +17,8 @@ struct TVTabsView: View {
     @State private var homePath = NavigationPath()
     /// Bumped when playback ends, so open title pages fetch their progress again.
     @State private var playbackEnded = 0
+    /// The title marked or watched last: a library's grid shows it as it is now, and keeps its place.
+    @State private var changed: BaseItem?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -46,11 +48,16 @@ struct TVTabsView: View {
         }
         .environment(\.tvPlay, TVPlayAction(play: play))
         .environment(\.tvPlaybackEnded, playbackEnded)
+        .environment(\.tvChanged, TVChanged(item: changed) { changed = $0 })
         .onChange(of: model.player.status) { was, now in
             // Playback ended: positions on the server changed, so Home and the played item follow.
             guard now == .idle || now == .ended, was != .idle, lastPlayedID != nil else { return }
             playbackEnded += 1
             Task { await home?.refreshProgress() }
+            let played = lastPlayedID
+            Task {
+                if let played, let fresh = try? await model.client?.item(id: played) { changed = fresh }
+            }
             TVTopShelfContentProvider.topShelfContentDidChange()
         }
         .onOpenURL(perform: open)
@@ -140,9 +147,17 @@ struct TVPlayAction {
     func callAsFunction(_ item: BaseItem, resume: Bool) { play(item, resume) }
 }
 
+/// The title marked or watched last, for the pages under the one that changed it (a library's grid), and the
+/// way to report one.
+struct TVChanged {
+    var item: BaseItem?
+    var report: (BaseItem) -> Void = { _ in }
+}
+
 extension EnvironmentValues {
     @Entry var tvPlay = TVPlayAction()
     @Entry var tvPlaybackEnded = 0
+    @Entry var tvChanged = TVChanged()
 }
 
 /// A card that lifts when focused, like the system's: the remote's focus is the only pointer.

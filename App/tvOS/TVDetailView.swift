@@ -7,6 +7,7 @@ struct TVDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.tvPlay) private var play
     @Environment(\.tvPlaybackEnded) private var playbackEnded
+    @Environment(\.tvChanged) private var changed
     let item: BaseItem
     @State private var details: BaseItem?
     @State private var series: SeriesModel?
@@ -152,6 +153,7 @@ struct TVDetailView: View {
             if !played { updated.userData?.playbackPositionTicks = 0 }
             details = updated
             markError = nil
+            changed.report(updated)
             await series?.refresh()
         } catch {
             details = before
