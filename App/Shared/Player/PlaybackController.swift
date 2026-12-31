@@ -185,6 +185,8 @@ final class PlaybackController {
         guard let item, let service else { return }
         let quality = session?.quality
         let position = lastKnownPosition
+        // A switch under way belongs to the stream that failed: whatever it ends with is not the retry's news.
+        switchTask?.cancel()
         stopEngine(report: false)
         status = .loading
         self.service = service

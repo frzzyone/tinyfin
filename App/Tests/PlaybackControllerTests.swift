@@ -561,6 +561,27 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertFalse(engine.isPlaying)
     }
 
+    /// The connection drops while a quality switch is under way: the playing stream fails, Retry is pressed,
+    /// and the switch fails a moment later. Its failure used to land on the retried playback: "Couldn't
+    /// switch quality" over a film that had just come back, and the spinner of a switch made since turned off.
+    func testRetryLeavesASwitchUnderWayBehind() async {
+        let (controller, _, engine) = await started(method: .transcode)
+        engine.send(.state(.playing))
+        engine.switchDelay = 0.3
+        engine.switchError = URLError(.networkConnectionLost)
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let under = await eventually { engine.switches.count == 1 }
+        XCTAssertTrue(under)
+        engine.send(.state(.failed("The connection was lost.")))
+        controller.retry()
+        let back = await eventually { self.engines.count == 2 && controller.session != nil }
+        XCTAssertTrue(back, "retried: \(controller.status)")
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(controller.switchError, "the old switch's failure is not this playback's news")
+        XCTAssertFalse(controller.isSwitching)
+        XCTAssertEqual(controller.session?.quality, .original, "retried at what was playing")
+    }
+
     // MARK: Subtitles
 
     func testDefaultSubtitleFromServerUsesEmbeddedTrackInDirectPlay() async {
