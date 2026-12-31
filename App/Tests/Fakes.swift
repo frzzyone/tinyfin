@@ -132,7 +132,11 @@ final class FakeService: PlaybackService, @unchecked Sendable {
     }
 
     func reportStart(_ report: PlaybackReport) async throws { record("start:\(report.playSessionId ?? "-")") }
+    /// Where each progress report said playback was, in whole seconds.
+    var progressPositions: [Int] { lock.withLock { positions } }
+    private var positions: [Int] = []
     func reportProgress(_ report: PlaybackReport) async throws {
+        lock.withLock { positions.append(Int(Ticks.seconds(report.positionTicks))) }
         record("progress:\(report.playSessionId ?? "-"):\(report.isPaused ? "paused" : "playing")")
     }
     /// The subtitle track named in each stop report, which Jellyfin remembers for the title.

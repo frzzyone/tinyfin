@@ -839,4 +839,64 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertEqual(controller.status, .ended)
         XCTAssertEqual(controller.upNext?.id, "e2", "the end screen offers it")
     }
+
+    // MARK: Playing on after the end
+
+    func testPlayAgainAfterTheEndIsANewViewingForTheServer() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.send(.state(.playing))
+        engine.currentTime = 600
+        engine.send(.state(.ended))
+        let stopped = await eventually { service.recorded.contains("stopped:ps1:600") && service.recorded.contains("endEncoding:ps1") }
+        XCTAssertTrue(stopped, "\(service.recorded)")
+        let progressBefore = service.progressPositions.count
+        controller.togglePlayPause()          // the end screen's Play Again
+        let rewound = await eventually { engine.seeks.last == 0 }
+        XCTAssertTrue(rewound, "\(engine.seeks)")
+        engine.send(.state(.buffering))       // what the engine says after that seek
+        engine.send(.state(.playing))
+        let restarted = await eventually { service.recorded.filter { $0 == "start:ps1" }.count == 2 }
+        XCTAssertTrue(restarted, "the server hears of the new viewing: \(service.recorded)")
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(service.recorded.filter { $0 == "start:ps1" }.count, 2, "once, not for every state the engine goes through")
+        XCTAssertFalse(service.progressPositions.dropFirst(progressBefore).contains(600),
+                       "no progress report from the end position after the stop: \(service.progressPositions)")
+        engine.currentTime = 42
+        controller.stop()
+        let stoppedAgain = await eventually { service.recorded.contains("stopped:ps1:42") }
+        XCTAssertTrue(stoppedAgain, "closing after Play Again says where it stopped: \(service.recorded)")
+        let endedAgain = await eventually { service.recorded.filter { $0 == "endEncoding:ps1" }.count == 2 }
+        XCTAssertTrue(endedAgain, "and the server's encode is ended again: \(service.recorded)")
+    }
+
+    func testASeekBackFromTheEndScreenIsANewViewingToo() async {
+        let (controller, service, engine) = await started()
+        engine.send(.state(.playing))
+        engine.currentTime = 600
+        engine.send(.state(.ended))
+        let stopped = await eventually { service.recorded.contains("stopped:ps1:600") }
+        XCTAssertTrue(stopped)
+        await controller.seek(to: 300)
+        engine.send(.state(.buffering))
+        engine.send(.state(.paused))
+        XCTAssertEqual(controller.status, .paused)
+        let restarted = await eventually { service.recorded.filter { $0 == "start:ps1" }.count == 2 }
+        XCTAssertTrue(restarted, "\(service.recorded)")
+        controller.stop()
+        let stoppedAgain = await eventually { service.recorded.contains("stopped:ps1:300") }
+        XCTAssertTrue(stoppedAgain, "\(service.recorded)")
+        XCTAssertEqual(service.recorded.filter { $0.hasPrefix("stopped:") }.count, 2)
+    }
+
+    func testTheEndThenCloseStillReportsOneStop() async {
+        let (controller, service, engine) = await started()
+        engine.send(.state(.playing))
+        engine.currentTime = 600
+        engine.send(.state(.ended))
+        _ = await eventually { service.recorded.contains("stopped:ps1:600") }
+        controller.stop()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(service.recorded.filter { $0.hasPrefix("stopped:") }.count, 1)
+        XCTAssertEqual(service.recorded.filter { $0 == "start:ps1" }.count, 1)
+    }
 }

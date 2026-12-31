@@ -392,6 +392,17 @@ final class PlaybackController {
         stop()
     }
 
+    /// The engine is moving again after the end (Play Again, or a seek back from the end screen). To the server
+    /// that is a new viewing: its start is reported, and its stop will be when it ends or the player closes.
+    /// Without this the stop reported at the end was the last word, and the server kept the title as playing
+    /// and a transcode running.
+    private func reviveSessionAfterStop() {
+        guard var session, session.stoppedReported else { return }
+        session.stoppedReported = false
+        self.session = session
+        send(.start)
+    }
+
     private func reportStopOnce() {
         guard var session, !session.stoppedReported else { return }
         session.stoppedReported = true
@@ -413,10 +424,13 @@ final class PlaybackController {
 
     func play() {
         guard let engine else { return }
-        if status == .ended { Task { await seek(to: 0) } }
+        let wasEnded = status == .ended
+        if wasEnded { Task { await seek(to: 0) } }
         wantsToPlay = true
         engine.play()
-        send(.progress, eventName: "Unpause")
+        // No "Unpause" at the end: the stop was just reported and the position is still the end;
+        // the new viewing's start follows once the engine moves again after the seek.
+        if !wasEnded { send(.progress, eventName: "Unpause") }
     }
 
     func pause() {
@@ -779,6 +793,11 @@ final class PlaybackController {
     private func handle(_ event: EngineEvent) {
         switch event {
         case .state(let state):
+            // The engine moved on its own after the end (Play Again, or a seek back from there):
+            // a new viewing for the server, before the status changes.
+            if state == .buffering || state == .playing || state == .paused {
+                reviveSessionAfterStop()
+            }
             switch state {
             case .idle: break
             case .loading: status = .loading
