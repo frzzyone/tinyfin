@@ -325,8 +325,6 @@ public final class PictureSubtitleFile: @unchecked Sendable {
 
     deinit { avcodec_parameters_free(&parameters) }
 
-    public var packetCount: Int { packets.count }
-
     public func bitmap(at time: Double) -> SubtitleBitmap? {
         lock.lock(); defer { lock.unlock() }
         // A jump back, or far ahead: start again a little before. An event lasts until the next one,

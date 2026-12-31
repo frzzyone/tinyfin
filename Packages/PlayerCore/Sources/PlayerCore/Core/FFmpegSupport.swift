@@ -19,9 +19,7 @@ public struct FFmpegError: LocalizedError, CustomStringConvertible, Equatable {
         return String(cString: buffer)
     }
 
-    var isEOF: Bool { code == cff_averror_eof() }
     var isExit: Bool { code == cff_averror_exit() }
-    var isAgain: Bool { code == cff_averror_eagain() }
 }
 
 @discardableResult

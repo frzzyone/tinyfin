@@ -94,12 +94,6 @@ final class PacketQueue: @unchecked Sendable {
     /// Seconds of media buffered ahead of the front.
     var duration: Double { condition.lock(); defer { condition.unlock() }; return bufferedDuration }
 
-    /// Time of the last queued packet.
-    var lastTime: Double? {
-        condition.lock(); defer { condition.unlock() }
-        return count > 0 ? packets[packets.count - 1].time : nil
-    }
-
     func markEndOfStream() {
         condition.lock(); ended = true; condition.broadcast(); condition.unlock()
     }

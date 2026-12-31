@@ -8,7 +8,6 @@ final class PictureInPictureController: NSObject, AVPictureInPictureSampleBuffer
     private weak var playback: PlaybackController?
     private var pip: AVPictureInPictureController?
 
-    var isPossible: Bool { pip?.isPictureInPicturePossible ?? false }
     var isActive: Bool { pip?.isPictureInPictureActive ?? false }
 
     func attach(layer: AVSampleBufferDisplayLayer, playback: PlaybackController) {

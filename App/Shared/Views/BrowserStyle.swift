@@ -17,7 +17,6 @@ enum BrowserStyle {
     static let posterSize = CGSize(width: 150, height: 225)
     static let stillSize = CGSize(width: 264, height: 148)
     static let sidePadding: CGFloat = 40
-    static let rowGap: CGFloat = 14
     static let corner: CGFloat = 6
     #if os(tvOS)
     static let cardTitleSize: CGFloat = 23
@@ -38,34 +37,6 @@ enum BrowserStyle {
         ]
         let hash = id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fff_ffff }
         return tones[hash % tones.count]
-    }
-}
-
-struct KeyCap: View {
-    let label: String
-
-    var body: some View {
-        Text(label)
-            .scaledFont(size: 11.5)
-            .foregroundStyle(BrowserStyle.dim)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .frame(minWidth: 20)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(BrowserStyle.line))
-    }
-}
-
-/// "↑ ↓ rows" and friends, at the foot of a page.
-struct KeyHint: View {
-    let keys: [String]
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(keys, id: \.self) { KeyCap(label: $0) }
-            Text(text).padding(.leading, 2)
-        }
-        .scaledFont(size: 13)
-        .foregroundStyle(BrowserStyle.muted)
     }
 }
 
