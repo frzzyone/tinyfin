@@ -93,7 +93,12 @@ struct TVPlayerView: View {
         .onDisappear { DisplayMatch.reset() }
         .onChange(of: player.isPlaying) { _, _ in player.nowPlaying.update() }
         // The buttons are in the view once this runs; the picture takes the remote back by itself when they go.
-        .onChange(of: showsButtons) { _, shown in if shown { firstButton = true } }
+        // A panel still open then closes: the film it was about has ended or failed behind it.
+        .onChange(of: showsButtons) { _, shown in
+            guard shown else { return }
+            if panel != nil { closePanel() }
+            firstButton = true
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { player.enteredBackground() }
             if phase == .active { player.returnedToForeground() }
