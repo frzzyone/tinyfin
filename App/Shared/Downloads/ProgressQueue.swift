@@ -37,8 +37,9 @@ final class ProgressQueue {
     }
 
     /// Sends every entry. An entry the server watched past since (a later `lastPlayedDate`) is
-    /// dropped; one that fails stays for next time, unless the server no longer has the title (404, while it answers about another). Returns whether each item it settled ended up
-    /// watched on the server.
+    /// dropped; one that fails stays for next time, unless the server no longer has the title (404,
+    /// while it answers about another). Returns whether each item it settled ended up watched on the
+    /// server.
     @discardableResult
     func flush(to server: ProgressServer) async -> [String: Bool] {
         var settled: [String: Bool] = [:]
