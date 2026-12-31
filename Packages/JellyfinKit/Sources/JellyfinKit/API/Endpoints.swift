@@ -113,6 +113,13 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// The item's intro, recap and credits, where the server knows them (10.10 and later; an older server answers
+    /// 404, which callers take as none).
+    public func mediaSegments(itemId: String) async throws -> [MediaSegment] {
+        let result: MediaSegmentsAnswer = try await get("/MediaSegments/\(itemId)")
+        return result.items
+    }
+
     /// Genres present in the video libraries (or one library), by name.
     public func genres(libraryId: String? = nil) async throws -> [NameGuidPair] {
         let result: ItemsResult = try await get("/Genres", query: [

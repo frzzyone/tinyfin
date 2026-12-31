@@ -69,6 +69,8 @@ final class PlaybackController {
     /// The episode after the one playing, once the service has said; nil for a film, a last episode,
     /// and until the answer is in.
     private(set) var upNext: BaseItem?
+    /// The skip on offer right now: playback is inside an intro, a recap or the credits. Nil otherwise.
+    private(set) var skip: SkipOffer?
     /// Pictures to show while scrubbing; nil when the server has none for this title, or for a download.
     private(set) var previews: TrickplayPreviews?
     private(set) var selectedAudio: Int?
@@ -133,6 +135,8 @@ final class PlaybackController {
     @ObservationIgnored private var switchTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var followingTask: Task<Void, Never>?
+    @ObservationIgnored private var segments: [MediaSegment] = []
+    @ObservationIgnored private var segmentsTask: Task<Void, Never>?
     @ObservationIgnored private var progressTimer: Timer?
     @ObservationIgnored private var uiTimer: Timer?
     @ObservationIgnored private var externalCues: [Int: [SubtitleCue]] = [:]
@@ -212,6 +216,7 @@ final class PlaybackController {
             }
             chapters = Self.chapters(full)
             findWhatFollows(full)
+            findSegments(full)
             let sourceHeight = full.mediaSources?.first?.videoStream?.height
             qualityOptions = service.isDownloaded ? [] : QualitySelection.visibleOptions(sourceHeight: sourceHeight)
             let quality = requested ?? QualitySelection.startingQuality(
@@ -312,6 +317,18 @@ final class PlaybackController {
         }
     }
 
+    /// Asks once per title where its intro, recap and credits are; a retry or a quality switch keep the
+    /// answer, and a failed call (a server before 10.10) means none.
+    private func findSegments(_ item: BaseItem) {
+        guard segmentsTask == nil, let service else { return }
+        segmentsTask = Task { [weak self] in
+            let found = try? await service.segments(item)
+            // Another title started meanwhile: its answer is not this one.
+            guard !Task.isCancelled else { return }
+            self?.segments = found ?? []
+        }
+    }
+
     /// The server's pick for the user's preferences (the picture track it burns in, or its default),
     /// and the track to show: that one, or the SDH one beside it on the iPhone.
     private func startingSubtitle(_ stream: ResolvedStream) -> (pick: Int, shown: Int)? {
@@ -329,10 +346,14 @@ final class PlaybackController {
         subtitleTask?.cancel()
         followingTask?.cancel()
         followingTask = nil
+        segmentsTask?.cancel()
+        segmentsTask = nil
         stopEngine(report: true)
         item = nil
         previews = nil
         upNext = nil
+        segments = []
+        skip = nil
         pictureFile = nil
         pictureFileMissing = []
         status = .idle
@@ -452,6 +473,12 @@ final class PlaybackController {
 
     func skip(by seconds: Double) {
         Task { await seek(to: position + seconds) }
+    }
+
+    /// The skip button: on to the end of the intro, recap or credits playing now.
+    func skipSegment() {
+        guard let skip else { return }
+        Task { await seek(to: skip.target) }
     }
 
     /// The Mac's digit keys: 0 is the start, 9 is nine tenths through.
@@ -809,6 +836,8 @@ final class PlaybackController {
                 wantsToPlay = false
                 lastKnownPosition = duration
                 currentTime = duration
+                // The end screen is up: there is nothing to skip.
+                if skip != nil { skip = nil }
                 reportStopOnce()
             case .failed(let message):
                 status = .failed(message)
@@ -867,6 +896,14 @@ final class PlaybackController {
             if currentTime > 0 { lastKnownPosition = currentTime }
         }
         if let d = engine.duration, d > 0, duration != d { duration = d }
+        // The skip on offer at this position; the usual case (no segments known) does no work.
+        let offer: SkipOffer?
+        if segments.isEmpty || !(status == .playing || status == .paused || status == .buffering) {
+            offer = nil
+        } else {
+            offer = SkipRules.offer(at: currentTime, in: SkipRules.offers(segments, duration: duration))
+        }
+        if skip != offer { skip = offer }
         // Transcoded streams learn their picture size from the first keyframe, after open.
         if videoSize == nil, let size = engine.videoSize, size.width > 0, size.height > 0 { videoSize = size }
         let text = engine.subtitleText(at: currentTime)

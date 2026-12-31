@@ -163,6 +163,23 @@ final class FakeService: PlaybackService, @unchecked Sendable {
         if let followingError { throw followingError }
         return nextEpisode
     }
+
+    /// The server's segments for the item (its intro, credits…), how late the answer is, or the error instead.
+    /// The wait cannot be cancelled: a late answer really arrives.
+    var segmentList: [MediaSegment] = []
+    var segmentsDelay: TimeInterval = 0
+    var segmentsError: Error?
+    func segments(_ item: BaseItem) async throws -> [MediaSegment] {
+        record("segments:\(item.id)")
+        if segmentsDelay > 0 {
+            let delay = segmentsDelay
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { done.resume() }
+            }
+        }
+        if let segmentsError { throw segmentsError }
+        return segmentList
+    }
 }
 
 /// PGS shown from 1 to 3 s and from 4 s on (`scripts/make-fixtures.sh`).

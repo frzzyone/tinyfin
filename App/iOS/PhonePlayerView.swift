@@ -90,6 +90,7 @@ struct PhonePlayerView: View {
                         .transition(.opacity)
                 }
                 if player.status == .ended, player.upNext != nil, !locked { nextEpisodeButton }
+                if let skip = player.skip, !locked { skipButton(skip) }
                 if controlsVisible && !locked { controls.transition(.opacity) }
                 if locked && unlockVisible { unlockButton.transition(.opacity) }
                 if hold.isHolding { holdBadge.transition(.opacity) }
@@ -248,6 +249,24 @@ struct PhonePlayerView: View {
                 .background(BrowserStyle.accent, in: Capsule())
         }
         .foregroundStyle(.black)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 56)
+        .padding(.bottom, 84)
+    }
+
+    /// Inside an intro, a recap or the credits: the way past it, whether the controls show or not.
+    private func skipButton(_ skip: SkipOffer) -> some View {
+        Button {
+            player.skipSegment()
+            lastActivity = Date()
+        } label: {
+            Text(skip.label)
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 20).frame(height: 48)
+                .background(.black.opacity(0.55), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.4)))
+        }
+        .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .padding(.trailing, 56)
         .padding(.bottom, 84)

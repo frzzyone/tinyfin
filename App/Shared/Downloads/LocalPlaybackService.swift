@@ -55,6 +55,9 @@ struct LocalPlaybackService: PlaybackService {
     /// The next episode, from the server's order or the phone's own downloads.
     func following(_ item: BaseItem) async throws -> BaseItem? { await whatFollows(item) }
 
+    /// Not saved with a download: no skip button offline.
+    func segments(_ item: BaseItem) async throws -> [MediaSegment] { [] }
+
     func reportStart(_ report: PlaybackReport) async throws {}
     func reportProgress(_ report: PlaybackReport) async throws { onReport(report.itemId, Ticks.seconds(report.positionTicks), false) }
     func reportStopped(_ report: PlaybackReport) async throws { onReport(report.itemId, Ticks.seconds(report.positionTicks), true) }

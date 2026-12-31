@@ -467,4 +467,28 @@ final class FormatBadgeTests: XCTestCase {
         XCTAssertNil(afterOrphan)
         XCTAssertEqual(server.requests.count, 1, "no request for those")
     }
+
+    func testMediaSegments() async throws {
+        let server = StubServer()
+        server.on("GET", "/MediaSegments/e1", json: """
+        {"Items":[{"Id":"a","ItemId":"e1","Type":"Intro","StartTicks":300000000,"EndTicks":900000000},
+                  {"Id":"b","ItemId":"e1","Type":"Outro","StartTicks":17000000000,"EndTicks":18000000000},
+                  {"Id":"c","ItemId":"e1","Type":"SomethingNew","StartTicks":0,"EndTicks":10000000}],
+         "TotalRecordCount":3,"StartIndex":0}
+        """)
+        let segments = try await server.client().mediaSegments(itemId: "e1")
+        XCTAssertEqual(segments.map(\.type), [.intro, .outro, .unknown], "a kind this app doesn't know is kept as unknown")
+        XCTAssertEqual(segments.map(\.start), [30, 1700, 0])
+        XCTAssertEqual(segments.map(\.end), [90, 1800, 1])
+        XCTAssertNotNil(server.lastRequest(path: "/MediaSegments/e1"))
+    }
+
+    func testAServerWithoutMediaSegmentsFailsTheCall() async {
+        // Jellyfin before 10.10 has no such address; callers take a failure as "no segments".
+        let server = StubServer()
+        do {
+            _ = try await server.client().mediaSegments(itemId: "e1")
+            XCTFail("a 404 is an error")
+        } catch {}
+    }
 }

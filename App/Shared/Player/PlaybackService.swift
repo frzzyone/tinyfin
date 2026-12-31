@@ -22,6 +22,8 @@ protocol PlaybackService: PlaybackReporter {
     func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data
     /// The episode after this one, for the end screen's Next Episode; nil for a film or a series' last episode.
     func following(_ item: BaseItem) async throws -> BaseItem?
+    /// The item's intro, recap and credits, for the skip button; empty when the server knows none.
+    func segments(_ item: BaseItem) async throws -> [MediaSegment]
     /// A copy on the phone: no quality to choose, and nothing the server could burn in.
     var isDownloaded: Bool { get }
 }
@@ -77,6 +79,8 @@ struct JellyfinPlaybackService: PlaybackService {
     }
 
     func following(_ item: BaseItem) async throws -> BaseItem? { try await client.episode(after: item) }
+
+    func segments(_ item: BaseItem) async throws -> [MediaSegment] { try await client.mediaSegments(itemId: item.id) }
 
     func reportStart(_ report: PlaybackReport) async throws { try await client.reportStart(report) }
     func reportProgress(_ report: PlaybackReport) async throws { try await client.reportProgress(report) }

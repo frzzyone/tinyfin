@@ -81,6 +81,7 @@ struct TVPlayerView: View {
                 }
                 .allowsHitTesting(false)
             }
+            if let skip = player.skip, panel == nil, !showsButtons { skipPill(skip) }
             if let panel { panelView(panel).transition(.move(edge: .top).combined(with: .opacity)) }
         }
         .overlay(alignment: .top) { SwitchErrorCapsule(player: player, font: .system(size: 26)).padding(.top, 60) }
@@ -119,12 +120,32 @@ struct TVPlayerView: View {
         #endif
     }
 
+    /// Inside an intro, a recap or the credits: what a click does now, drawn like a focused button.
+    private func skipPill(_ skip: SkipOffer) -> some View {
+        Text(skip.label)
+            .font(.system(size: 28, weight: .semibold))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 32).frame(height: 66)
+            .background(.white.opacity(0.9), in: Capsule())
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.trailing, 80)
+            .padding(.bottom, 230)
+            .allowsHitTesting(false)
+    }
+
     // MARK: Remote
 
     private func handle(_ command: RemoteCommand) {
         switch command {
         case .select, .playPause:
-            if let scrub { commit(scrub.target) } else { player.togglePlayPause() }
+            if let scrub {
+                commit(scrub.target)
+            } else if command == .select, player.skip != nil {
+                // Inside an intro, a recap or the credits a click skips it (the pill says so).
+                player.skipSegment()
+            } else {
+                player.togglePlayPause()
+            }
             showTransport()
         case .left, .right:
             let seconds: Double = command == .left ? -10 : 30

@@ -65,6 +65,7 @@ struct PlayerWindowView: View {
                 Text("Nothing is playing").foregroundStyle(.secondary)
             }
             if player.status == .ended { endScreen }
+            if let skip = player.skip { skipButton(skip) }
             PlayerControls(player: player, pip: pip, scrubbing: $scrubbing, seeking: $seeking, overControls: $overControls,
                            toggleFullScreen: toggleFullScreen)
                 .opacity(controlsVisible ? 1 : 0)
@@ -135,6 +136,26 @@ struct PlayerWindowView: View {
         .foregroundStyle(.white)
         .padding(24)
         .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Inside an intro, a recap or the credits: the way past it, whether the controls show or not.
+    private func skipButton(_ skip: SkipOffer) -> some View {
+        Button {
+            player.skipSegment()
+            noteActivity()
+        } label: {
+            Text(skip.label)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 16).frame(height: 36)
+                .background(.black.opacity(0.6), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.35)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 24)
+        .padding(.bottom, 110)
     }
 
     private func clickToPause() {

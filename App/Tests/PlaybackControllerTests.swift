@@ -899,4 +899,113 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertEqual(service.recorded.filter { $0.hasPrefix("stopped:") }.count, 1)
         XCTAssertEqual(service.recorded.filter { $0 == "start:ps1" }.count, 1)
     }
+
+    // MARK: Skipping an intro
+
+    private func startedWithIntro(delay: TimeInterval = 0) async -> (PlaybackController, FakeService, FakeEngine) {
+        let controller = makeController()
+        let service = FakeService(item: movie())
+        service.segmentList = [MediaSegment(type: .intro, start: 10, end: 70)]
+        service.segmentsDelay = delay
+        controller.start(item: service.item, resume: false, service: service)
+        let ok = await eventually { controller.session != nil }
+        XCTAssertTrue(ok, "playback did not start: \(controller.status)")
+        engines.last!.send(.state(.playing))
+        return (controller, service, engines.last!)
+    }
+
+    private func segmentsAsked(_ service: FakeService) -> [String] {
+        service.recorded.filter { $0.hasPrefix("segments:") }
+    }
+
+    func testASkipIsOfferedInsideTheIntroAndLandsAtItsEnd() async {
+        let (controller, service, engine) = await startedWithIntro()
+        engine.currentTime = 5
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(controller.skip, "not before the intro")
+        engine.currentTime = 12
+        let offered = await eventually { controller.skip?.label == "Skip Intro" }
+        XCTAssertTrue(offered)
+        controller.skipSegment()
+        let landed = await eventually { engine.seeks.last == 70 }
+        XCTAssertTrue(landed, "\(engine.seeks)")
+        let gone = await eventually { controller.skip == nil }
+        XCTAssertTrue(gone, "past the intro there is nothing to skip")
+        XCTAssertEqual(segmentsAsked(service), ["segments:m1"])
+    }
+
+    func testSkipSegmentDoesNothingOutsideASegment() async {
+        let (controller, _, engine) = await startedWithIntro()
+        engine.currentTime = 200
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(controller.skip)
+        controller.skipSegment()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(engine.seeks, [])
+    }
+
+    func testNoSkipIsOfferedOnTheEndScreen() async {
+        let controller = makeController()
+        let service = FakeService(item: movie())
+        service.segmentList = [MediaSegment(type: .outro, start: 500, end: 600)]
+        controller.start(item: service.item, resume: false, service: service)
+        _ = await eventually { controller.session != nil }
+        let engine = engines.last!
+        engine.send(.state(.playing))
+        engine.currentTime = 520
+        let offered = await eventually { controller.skip?.label == "Skip Credits" }
+        XCTAssertTrue(offered)
+        XCTAssertEqual(controller.skip?.target, 599)
+        engine.currentTime = 600
+        engine.send(.state(.ended))
+        let gone = await eventually { controller.skip == nil }
+        XCTAssertTrue(gone)
+    }
+
+    func testSegmentsAreAskedOncePerTitleAndForgottenAtStop() async {
+        let (controller, service, _) = await startedWithIntro()
+        let asked = await eventually { !self.segmentsAsked(service).isEmpty }
+        XCTAssertTrue(asked)
+        controller.retry()
+        let again = await eventually { self.engines.count == 2 && controller.session != nil }
+        XCTAssertTrue(again, "\(controller.status)")
+        engines.last!.send(.state(.playing))
+        engines.last!.currentTime = 20
+        let offered = await eventually { controller.skip != nil }
+        XCTAssertTrue(offered, "a retry keeps the segments")
+        XCTAssertEqual(segmentsAsked(service).count, 1, "and does not ask again")
+        controller.stop()
+        XCTAssertNil(controller.skip)
+    }
+
+    func testAServerWithoutSegmentsOffersNothingAndPlaysOn() async {
+        let controller = makeController()
+        let service = FakeService(item: movie())
+        service.segmentList = [MediaSegment(type: .intro, start: 10, end: 70)]
+        service.segmentsError = JellyfinError.server(status: 404, message: nil)
+        controller.start(item: service.item, resume: false, service: service)
+        let ok = await eventually { controller.session != nil }
+        XCTAssertTrue(ok, "\(controller.status)")
+        engines.last!.send(.state(.playing))
+        engines.last!.currentTime = 20
+        let asked = await eventually { !self.segmentsAsked(service).isEmpty }
+        XCTAssertTrue(asked)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(controller.skip)
+        XCTAssertEqual(controller.status, .playing)
+    }
+
+    func testAnotherTitlesLateSegmentsAreNotOffered() async {
+        let (controller, first, _) = await startedWithIntro(delay: 0.3)
+        let asked = await eventually { !self.segmentsAsked(first).isEmpty }
+        XCTAssertTrue(asked)
+        let second = FakeService(item: movie())
+        controller.start(item: second.item, resume: false, service: second)
+        let ok = await eventually { self.engines.count == 2 && controller.session != nil }
+        XCTAssertTrue(ok)
+        engines.last!.send(.state(.playing))
+        engines.last!.currentTime = 20
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(controller.skip, "the first title's intro, answered late, is not offered in the second")
+    }
 }
