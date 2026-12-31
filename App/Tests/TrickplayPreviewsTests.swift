@@ -63,7 +63,45 @@ final class TrickplayPreviewsTests: XCTestCase {
         XCTAssertEqual(image.height, 2)
     }
 
-    func testAFailedSheetIsNotAskedForAgainAndOldSheetsAreDecodedFromWhatWasKept() async throws {
+    /// A sheet that could not be downloaded is asked for again once `retryAfter` has passed, and not before: the
+    /// view asks at every redraw, and a server that is down must not be asked sixty times a second.
+    func testAFailedSheetIsAskedForAgainAfterAPauseButNotBefore() async throws {
+        let gate = Gate()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let previews = TrickplayPreviews(info: smallTrickplay, now: { clock }, load: gate.load)
+        _ = previews.image(at: 0)
+        _ = await eventually { gate.waiting.count == 1 }
+        gate.finish(with: .failure(URLError(.timedOut)))
+        _ = await eventually(0.2) { gate.asked.count > 1 }
+        clock += TrickplayPreviews.retryAfter - 1
+        XCTAssertNil(previews.image(at: 0))
+        _ = await eventually(0.2) { gate.asked.count > 1 }
+        XCTAssertEqual(gate.asked, [0], "the pause has not passed")
+        clock += 2
+        XCTAssertNil(previews.image(at: 0), "asked again, and still loading")
+        let again = await eventually { gate.waiting.count == 1 && gate.asked == [0, 0] }
+        XCTAssertTrue(again, "asked again once the pause has passed: \(gate.asked)")
+        gate.finish(with: .success(try trickplaySheetFixture()))
+        let shown = await eventually { previews.image(at: 0) != nil }
+        XCTAssertTrue(shown, "and its pictures show")
+    }
+
+    /// Bytes that arrived and are no picture: downloading them again would fail the same way.
+    func testASheetThatDoesNotDecodeIsNotDownloadedAgain() async throws {
+        let gate = Gate()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let previews = TrickplayPreviews(info: smallTrickplay, now: { clock }, load: gate.load)
+        _ = previews.image(at: 0)
+        _ = await eventually { gate.waiting.count == 1 }
+        gate.finish(with: .success(Data([1, 2, 3])))
+        _ = await eventually(0.3) { gate.asked.count > 1 }
+        clock += TrickplayPreviews.retryAfter * 4
+        XCTAssertNil(previews.image(at: 0))
+        _ = await eventually(0.3) { gate.asked.count > 1 }
+        XCTAssertEqual(gate.asked, [0])
+    }
+
+    func testAFailedSheetIsNotAskedForAgainAtOnceAndOldSheetsAreDecodedFromWhatWasKept() async throws {
         let gate = Gate()
         let previews = TrickplayPreviews(info: smallTrickplay, load: gate.load)
         _ = previews.image(at: 0)
@@ -71,7 +109,7 @@ final class TrickplayPreviewsTests: XCTestCase {
         gate.finish(with: .failure(URLError(.notConnectedToInternet)))
         _ = await eventually(0.2) { !gate.waiting.isEmpty || gate.asked.count > 1 }   // nothing should happen
         XCTAssertNil(previews.image(at: 0))
-        XCTAssertEqual(gate.asked, [0], "no retry in this playback")
+        XCTAssertEqual(gate.asked, [0], "no retry at once")
 
         // Three sheets go through two decoded slots; the first comes back from its kept file.
         for (time, sheet) in [(45.0, 1), (85, 2), (125, 3)] {

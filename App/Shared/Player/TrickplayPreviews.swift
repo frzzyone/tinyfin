@@ -17,28 +17,33 @@ final class TrickplayPreviews {
     @ObservationIgnored private let load: @MainActor (Int) async throws -> Data
     /// Every sheet downloaded in this playback (about 1 MB each): going back is a decode, not a download.
     @ObservationIgnored private var files: [Int: Data] = [:]
-    @ObservationIgnored private var failed: Set<Int> = []
+    /// Sheets that could not be had, and when. One whose download failed is asked for again once `retryAfter`
+    /// has passed, not at every redraw; one whose bytes are no picture (`.distantFuture`) never is.
+    @ObservationIgnored private var failed: [Int: Date] = [:]
+    static let retryAfter: TimeInterval = 15
+    @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var wanted: Int?
     @ObservationIgnored private var loading = false
     /// Sheets asked of the server, in order.
     @ObservationIgnored private(set) var downloads: [Int] = []
 
-    init(info: TrickplayInfo, load: @escaping @MainActor (Int) async throws -> Data) {
+    init(info: TrickplayInfo, now: @escaping @MainActor () -> Date = { Date() },
+         load: @escaping @MainActor (Int) async throws -> Data) {
         self.info = info
+        self.now = now
         self.load = load
     }
 
     /// The picture for `seconds`, or nil while its sheet loads (views redraw when it arrives) or
-    /// when it can't be had.
+    /// when it can't be had (a sheet that failed to download is asked for again after `retryAfter`).
     func image(at seconds: Double) -> CGImage? {
         let tile = info.tile(at: seconds)
         if let sheet = decoded.first(where: { $0.sheet == tile.sheet }) {
             return sheet.image.cropping(to: CGRect(x: tile.x, y: tile.y, width: info.width, height: info.height))
         }
-        if !failed.contains(tile.sheet) {
-            wanted = tile.sheet
-            loadNext()
-        }
+        if let since = failed[tile.sheet], now().timeIntervalSince(since) < Self.retryAfter { return nil }
+        wanted = tile.sheet
+        loadNext()
         return nil
     }
 
@@ -61,11 +66,13 @@ final class TrickplayPreviews {
                     data = try await load(sheet)
                     files[sheet] = data
                 }
-                guard let image = await Self.decode(data) else { failed.insert(sheet); return }
+                // No picture in these bytes: they are kept, so asking again would fail the same way.
+                guard let image = await Self.decode(data) else { failed[sheet] = .distantFuture; return }
+                failed[sheet] = nil
                 decoded.append((sheet, image))
                 if decoded.count > Self.keptDecoded { decoded.removeFirst() }
             } catch {
-                failed.insert(sheet)
+                failed[sheet] = now()
             }
         }
     }
