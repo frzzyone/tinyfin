@@ -58,3 +58,9 @@ xcrun stapler validate "$DMG"
 spctl -a -vv "$APP"
 shasum -a 256 "$DMG"
 echo "$DMG"
+
+# Publishing is a separate step, done by hand once the image has been tried:
+#   gh release create "v$VERSION" "$DMG" ...
+# and straight after it, so Homebrew offers the new version without waiting for the updater's timed run
+# (safe to run twice; a failure leaves the release as it is):
+#   gh workflow run update-casks.yml -R frzzyone/homebrew-tap
