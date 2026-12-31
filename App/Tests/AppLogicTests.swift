@@ -340,6 +340,33 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(grid.items.map(\.id), ["the"])
     }
 
+    /// A search page opens with its words and asks at once; the typing pause then hands it the same words
+    /// again. Asking again threw the first answer away, so every first search came a pause later than the
+    /// server's answer, and the server searched twice.
+    func testTheSameSearchWhileItIsBeingAskedIsNotAskedAgain() async {
+        var calls = 0
+        let grid = LibraryGridModel(parentId: nil) { _ in
+            await MainActor.run { calls += 1 }
+            try await Task.sleep(for: .milliseconds(300))
+            return ItemsResult(items: [BaseItem(id: "the", name: "x", type: .movie)], totalRecordCount: 1, startIndex: 0)
+        }
+        let first = Task { await grid.apply(searchTerm: "the") }
+        while calls == 0 { await Task.yield() }
+        await grid.apply(searchTerm: "the")
+        XCTAssertEqual(calls, 1, "the words are already on their way")
+        await first.value
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(grid.items.map(\.id), ["the"])
+        XCTAssertFalse(grid.isLoading)
+        // Other words while it is being asked still replace it.
+        let second = Task { await grid.apply(searchTerm: "then") }
+        while calls == 1 { await Task.yield() }
+        await grid.apply(searchTerm: "the")
+        await second.value
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(grid.searchTerm, "the")
+    }
+
     func testCapabilitiesMapping() {
         let caps = PlaybackCapabilities(EngineCapabilities(av1: true, hevc: true, hdr: true, dolbyVision: false))
         XCTAssertTrue(caps.av1)

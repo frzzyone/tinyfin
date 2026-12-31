@@ -183,9 +183,10 @@ final class LibraryGridModel {
 
     func apply(searchTerm: String) async {
         let trimmed = searchTerm.trimmingCharacters(in: .whitespaces)
-        // `replacing`: the same words again after their request was cancelled by a letter typed and
-        // taken back; they still have to be asked for.
-        guard trimmed != self.searchTerm || replacing else { return }
+        // `replacing` with nothing loading: the same words again after their request was cancelled by a
+        // letter typed and taken back; they still have to be asked for. While they are on their way they
+        // are not asked for again: that threw the first answer away and made every first search a pause late.
+        guard trimmed != self.searchTerm || (replacing && !isLoading) else { return }
         self.searchTerm = trimmed
         await restart()
     }
