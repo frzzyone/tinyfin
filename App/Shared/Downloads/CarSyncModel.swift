@@ -412,6 +412,16 @@ final class CarSyncModel {
         return "\(url.host ?? "?") · \(id.prefix(8))"
     }
 
+    /// The Car section's line about the box. Its address is only known to be right while the box
+    /// is answering; the rest of the time it is where the box was last seen.
+    var boxLine: String? {
+        guard let box = boxDescription else { return nil }
+        switch state {
+        case .syncing, .ready, .full, .anotherAccount, .confirmRemoval: return "Car box: \(box)"
+        default: return "Car box last seen at \(box)"
+        }
+    }
+
     enum TitleState: Equatable {
         case inCar, sending(Double, bytesPerSecond: Double?), queued, waitingForCar, waitingForSpace, couldntSend(String)
     }

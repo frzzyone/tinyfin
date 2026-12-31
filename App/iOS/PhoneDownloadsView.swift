@@ -501,8 +501,8 @@ struct CarSection: View {
                 Text("To sync without opening Tinyfin: Shortcuts → Automation → CarPlay connects → Wait 45 s → Sync to Car.")
                     .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
             }
-            if let box = car.boxDescription {
-                Text("Car box: \(box)").scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            if let box = car.boxLine {
+                Text(box).scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
             }
             if let answer = car.lastAnswer {
                 Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")

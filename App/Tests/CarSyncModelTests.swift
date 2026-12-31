@@ -222,6 +222,8 @@ final class CarSyncModelTests: XCTestCase {
                                       account: { [unowned self] in self.account }, candidates: { [] })
         XCTAssertTrue(relaunched.boxDescription?.hasPrefix("127.0.0.1 · b0b0b0b0") == true,
                       "the box's line is there before the box is found again: \(relaunched.boxDescription ?? "nil")")
+        XCTAssertEqual(relaunched.boxLine?.hasPrefix("Car box last seen at 127.0.0.1 · b0b0b0b0"), true,
+                       "not found yet in this launch, so the address is only the last one: \(relaunched.boxLine ?? "nil")")
         await relaunched.sync(interactive: true)
         XCTAssertEqual(relaunched.state, .waitingForCar)
         XCTAssertEqual(relaunched.titleState(downloads.record(hex("finch"))!), .inCar)
@@ -331,9 +333,13 @@ final class CarSyncModelTests: XCTestCase {
         let (model, _) = try makeModel(["finch"])
         await pair(model)
         await settle()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(model.boxLine?.hasPrefix("Car box: 127.0.0.1 · b0b0b0b0"), true, "the box just answered there: \(model.boxLine ?? "nil")")
         box.stop()   // the car is off
         await model.sync(interactive: false)
         XCTAssertEqual(model.state, .waitingForCar)
+        XCTAssertEqual(model.boxLine?.hasPrefix("Car box last seen at 127.0.0.1 · b0b0b0b0"), true,
+                       "the car is gone, so the address is where it was: \(model.boxLine ?? "nil")")
     }
 
     func testADeletedDownloadLeavesTheCarAndSignOutDoesNot() async throws {
