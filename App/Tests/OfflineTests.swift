@@ -332,4 +332,28 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(home.hero?.id, "finch")
         XCTAssertNil(home.heroError)
     }
+
+    func testASeriesPageShowsWhatWasKeptBeforeTheServerIsAsked() async throws {
+        var first = item("s1", type: .season), second = item("s2", type: .season)
+        first.indexNumber = 1
+        second.indexNumber = 2
+        service.seasonList = [first, second]
+        service.episodesBySeason = ["s1": [item("e1", type: .episode), item("e2", type: .episode)], "s2": [item("e3", type: .episode)]]
+        let show = item("show", type: .series)
+        let visit = makeKeeper()
+        await SeriesModel(series: show, service: visit, saved: visit.saved).load()
+
+        // The next visit (or launch): seasons and episodes at once, the play button waits for the server.
+        let again = makeKeeper()
+        let model = SeriesModel(series: show, service: again, saved: again.saved)
+        let asked = service.asked.count
+        await model.showSaved()
+        XCTAssertEqual(model.seasons.map(\.id), ["s1", "s2"])
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"])
+        XCTAssertEqual(service.asked.count, asked, "nothing asked yet")
+        XCTAssertFalse(model.loaded, "what Resume says waits for the server")
+        await model.load()
+        XCTAssertTrue(model.loaded)
+        XCTAssertNil(model.error)
+    }
 }

@@ -63,9 +63,14 @@ struct SeriesPage: View {
         .publishesRows(publishRows)
         .task {
             guard show == nil, let library = model.library else { return }
-            let show = SeriesModel(series: series, service: library)
+            // Kept from last time, at once: the series' own details, then its seasons and episodes.
+            let kept = model.homeLibrary
+            let service: LibraryService = kept.map { $0 as LibraryService } ?? library
+            let show = SeriesModel(series: series, service: service, saved: kept?.saved)
             self.show = show
-            async let item = try? library.item(id: series.id)
+            if let kept, let known = try? await kept.saved.item(id: series.id) { details = known }
+            await show.showSaved(seasonId: seasonId)
+            async let item = try? service.item(id: series.id)
             await show.load(seasonId: seasonId)
             details = await item ?? details
         }
@@ -147,7 +152,8 @@ struct SeriesPage: View {
                 CreditLines(item: shown).padding(.top, 14)
                 HStack(spacing: 10) {
                     if let show {
-                        if let next = show.nextUp, let label = show.playLabel {
+                        // Not from the kept copy: the next episode may have moved on since.
+                        if show.loaded, let next = show.nextUp, let label = show.playLabel {
                             Button(label, systemImage: "play.fill") { actions.play(next, next.resumePositionSeconds != nil) }
                                 .actionStyle(primary: true)
                         }

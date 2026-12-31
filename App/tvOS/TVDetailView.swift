@@ -32,14 +32,21 @@ struct TVDetailView: View {
         .ignoresSafeArea(edges: [.top, .horizontal])
         .task(id: playbackEnded) {
             guard let client = model.client else { return }
-            details = (try? await client.item(id: item.id)) ?? details
-            if isSeries || item.type == .series {
-                if let series { await series.refresh() } else {
-                    let series = SeriesModel(series: item, service: client)
-                    self.series = series
-                    await series.load()
-                }
+            if (isSeries || item.type == .series), series == nil {
+                // Kept from last time, at once: the series' own details, then its seasons and episodes.
+                let kept = model.homeLibrary
+                let service: LibraryService = kept.map { $0 as LibraryService } ?? client
+                if let kept, let known = try? await kept.saved.item(id: item.id) { details = known }
+                let series = SeriesModel(series: item, service: service, saved: kept?.saved)
+                self.series = series
+                await series.showSaved()
+                async let loading: Void = series.load()
+                details = (try? await service.item(id: item.id)) ?? details
+                await loading
+                return
             }
+            details = (try? await client.item(id: item.id)) ?? details
+            if isSeries || item.type == .series { await series?.refresh() }
         }
     }
 
@@ -81,7 +88,8 @@ struct TVDetailView: View {
     @ViewBuilder
     private var actions: some View {
         if isSeries {
-            if let next = series?.nextUp, let label = series?.playLabel {
+            // Not from the kept copy: the next episode may have moved on since.
+            if series?.loaded == true, let next = series?.nextUp, let label = series?.playLabel {
                 Button { play(next, resume: next.resumePositionSeconds != nil) } label: {
                     Label(label, systemImage: "play.fill")
                 }

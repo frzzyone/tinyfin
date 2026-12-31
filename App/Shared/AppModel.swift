@@ -122,8 +122,8 @@ final class AppModel {
     }
 
     #if !os(iOS)
-    /// On the Mac and Apple TV, what Home loads through: the server, with each answer kept so the next
-    /// launch can show Home at once (`HomeModel.showSaved()`). The kept answers never stand in for the
+    /// On the Mac and Apple TV, what Home and a series page load through: the server, with each answer kept
+    /// so the next launch or visit shows them at once (`showSaved()`). The kept answers never stand in for the
     /// server: when it can't be reached that is an error, as before.
     var homeLibrary: CachedLibrary? {
         guard let client, let userId = client.userId else { return nil }
