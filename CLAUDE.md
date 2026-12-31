@@ -170,13 +170,14 @@ These cost real debugging time. Breaking one usually shows up as "the spinner ne
 - With the screen locked `screencapture` fails and no app comes to the front. `TJ_SNAPSHOT=<file.png>`
   has the Mac app draw its own window to a file 6 s after launch, and `TJ_BROWSER_CHECKS=<file>` presses the
   browser's keys, tabs, links and cards in-app and writes PASS/FAIL (`BrowserChecks`; use the demo server).
+  `TJ_SNAPSHOT_FIRST=<file.png>` draws it 1.5 s into the first look instead (what a launch shows before the server answers).
   Both make the window say it is in front, or it is drawn grey and takes no clicks.
 - The Mac browser takes keys and clicks before SwiftUI (`KeyMonitor`): a card's first click opens the quick
   look over it, so the second click of a double-click is caught there (`BrowserModel.mouseDown`), and typed
   letters go through the field's `keyDown` so input methods (Vietnamese, Chinese) can compose.
 - The Apple TV simulator: `xcrun simctl launch "Apple TV 4K (3rd generation)" app.tinyjellyfin.Tinyfin`
   with `SIMCTL_CHILD_` variables. `TJ_SERVER=<address>` connects without typing (then Quick Connect
-  shows a code to approve), `TJ_BROWSER_TAB`, `TJ_TV_OPEN=hero|series`, `TJ_AUTOPLAY=1` and `TJ_TV_PANEL=Subtitles` pose it
+  shows a code to approve), `TJ_BROWSER_TAB`, `TJ_TV_OPEN=hero|series|series:<id>`, `TJ_AUTOPLAY=1` and `TJ_TV_PANEL=Subtitles` pose it
   (add `TJ_AUTOSTOP=10` so the player closes properly and the server stops transcoding), and
   `xcrun simctl io … screenshot` captures it (`xcrun simctl ui … content_size accessibility-extra-extra-extra-large` for Dynamic Type). Display matching and HDMI audio only exist on a real
   Apple TV. The iPhone simulator takes the same `SIMCTL_CHILD_` hooks (`TJ_SERVER` with `TJ_USER` signs in with an empty password, as on the demo server), plus
