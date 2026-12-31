@@ -38,7 +38,8 @@ Things we know about and have chosen not to do yet. Each should become its own O
 
 ## Apple TV
 
-- **Holding left/right to scrub.** (Scrub previews are done: `scrub-previews`.)
+- **Holding a game controller's d-pad to scrub.** The remote's arrows do (`HoldScrub`); a controller's d-pad
+  arrives through GameController and still only clicks.
 - **Siri and system search** ("play Troy"), user profiles, server discovery: left out of the first version.
 
 ## Playback engine
