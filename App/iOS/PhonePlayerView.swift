@@ -117,6 +117,7 @@ struct PhonePlayerView: View {
         .overlay(alignment: .top) { SwitchErrorCapsule(player: player).padding(.top, 64) }
         .accessibilityAction(.magicTap) { player.togglePlayPause() }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { forgetTouches() }
             if phase == .background { player.enteredBackground(pictureInPicture: { pip.isActive }) }
             if phase == .active { player.returnedToForeground() }
         }
@@ -230,6 +231,17 @@ struct PhonePlayerView: View {
                     lastActivity = Date()
                 })
             )
+    }
+
+    /// The system takes a touch away when the app leaves the front, and a gesture cancelled like that never
+    /// reports its end: the scrub indicator stayed on the picture and the next swipe carried on from the old
+    /// one, and after a pinch no swipe or hold worked until another pinch.
+    private func forgetTouches() {
+        // A slider drag also sets `scrubbing`, and ends by itself: only a swipe's is dropped here.
+        if swipeScrubStart != nil { swipeScrubStart = nil; scrubbing = nil }
+        swipe = nil
+        level = nil
+        pinching = false
     }
 
     private func showUnlock() {
