@@ -16,8 +16,17 @@ struct TVPlayerView: View {
     @State private var scrub: (start: Double, target: Double)?
     @State private var panel: PanelTab?
     @FocusState private var focus: PanelTab?
+    /// The end screen's or the error screen's first button, which takes the remote while one of them is up.
+    @FocusState private var firstButton: Bool
 
     private var player: PlaybackController { model.player }
+
+    /// The end screen or the error screen is up: its buttons have the remote, not the picture (which would
+    /// turn Select into Play Again and the arrows into skips).
+    private var showsButtons: Bool {
+        if case .failed = player.status { return true }
+        return player.status == .ended
+    }
 
     enum PanelTab: String, CaseIterable, Identifiable {
         case info = "Info", subtitles = "Subtitles", quality = "Quality", audio = "Audio", chapters = "Chapters",
@@ -27,7 +36,7 @@ struct TVPlayerView: View {
 
     var body: some View {
         ZStack {
-            TVRemoteSurface(layer: player.engine?.displayLayer, takesFocus: panel == nil, onCommand: handle)
+            TVRemoteSurface(layer: player.engine?.displayLayer, takesFocus: panel == nil && !showsButtons, onCommand: handle)
             SubtitleOverlay(text: player.subtitleText, bitmap: player.subtitleBitmap, videoSize: player.videoSize,
                             bars: player.pictureBars)
             if player.status == .loading || player.status == .buffering {
@@ -43,23 +52,29 @@ struct TVPlayerView: View {
                 VStack(spacing: 20) {
                     Label(message, systemImage: "exclamationmark.triangle.fill").font(.system(size: 28))
                     HStack(spacing: 24) {
-                        Button("Retry") { player.retry() }
+                        Button("Retry") { player.retry() }.focused($firstButton)
                         Button("Close", action: onClose)
                     }
                 }
                 .padding(40)
                 .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 24))
+                .onExitCommand(perform: onClose)
             } else if player.status == .ended {
                 VStack(spacing: 20) {
                     Label("Watched", systemImage: "checkmark.circle.fill").font(.system(size: 28, weight: .semibold))
                     HStack(spacing: 24) {
-                        if player.upNext != nil { Button("Next Episode") { model.playNext() } }
-                        Button("Play Again") { player.togglePlayPause() }
+                        if player.upNext != nil {
+                            Button("Next Episode") { model.playNext() }.focused($firstButton)
+                            Button("Play Again") { player.togglePlayPause() }
+                        } else {
+                            Button("Play Again") { player.togglePlayPause() }.focused($firstButton)
+                        }
                         Button("Close", action: onClose)
                     }
                 }
                 .padding(40)
                 .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 24))
+                .onExitCommand(perform: onClose)
             } else {
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
                     if showsTransport(at: context.date) { transport.transition(.opacity) }
@@ -74,6 +89,8 @@ struct TVPlayerView: View {
         .playbackAudioSession(player)
         .onDisappear { DisplayMatch.reset() }
         .onChange(of: player.isPlaying) { _, _ in player.nowPlaying.update() }
+        // The buttons are in the view once this runs; the picture takes the remote back by itself when they go.
+        .onChange(of: showsButtons) { _, shown in if shown { firstButton = true } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { player.enteredBackground() }
             if phase == .active { player.returnedToForeground() }
