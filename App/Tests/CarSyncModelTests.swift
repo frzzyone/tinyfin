@@ -256,14 +256,26 @@ final class CarSyncModelTests: XCTestCase {
         let (model, _) = try makeModel(["finch"])
         let url = box.url
         var seen: [String] = []
+        func label(_ state: CarSyncModel.State) -> String { state == .searching ? "searching" : state == .none ? "none" : "other" }
         model.candidates = { [unowned model] in
-            seen.append("\(model.state == .searching ? "searching" : "other"): \(model.busyHeadline)")
+            seen.append("\(label(model.state)): \(model.busyHeadline)")
             return [url]
         }
         await model.sync(interactive: true)
-        XCTAssertEqual(seen.first, "searching: Looking for the car…", "the box is not found yet, so nothing is syncing")
-        XCTAssertEqual(model.state, .needsPairing(pairing: false, problem: nil))
+        XCTAssertEqual(seen.first?.hasPrefix("none"), true, "never paired: nothing about the car shows while it looks. \(seen)")
+        XCTAssertEqual(model.state, .needsPairing(pairing: false, problem: nil), "a box that is found still offers pairing")
         XCTAssertEqual(model.busyHeadline, "Syncing with the car…", "once the box is found, the spinner's line is the sync's")
+
+        await model.startPairing()
+        await model.pair(code: "123456")
+        await settle()
+        box.stop()   // the car is off
+        await model.sync(interactive: true)
+        XCTAssertEqual(model.state, .waitingForCar)
+        seen = []
+        await model.sync(interactive: true)
+        XCTAssertEqual(seen.first, "searching: Looking for the car…", "paired and looking: the box is not found yet, so nothing is syncing")
+        XCTAssertEqual(model.state, .waitingForCar)
     }
 
     func testQueuedWhileTheCarIsThere() async throws {

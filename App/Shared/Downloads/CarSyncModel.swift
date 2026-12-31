@@ -159,7 +159,8 @@ final class CarSyncModel {
 
     private func run(interactive: Bool, findFor seconds: TimeInterval, confirmRemoval: Bool, replace: Bool) async {
         guard let account = account() else { return }
-        if state == .none || state == .waitingForCar { state = .searching }
+        // A phone that was never paired looks without saying so: the Car section stays hidden until a box is found.
+        if state == .waitingForCar { state = .searching }
         guard let (url, info) = await find(for: seconds) else {
             if isPaired { state = .waitingForCar } else { state = .none }
             return
