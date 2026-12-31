@@ -1008,4 +1008,101 @@ final class PlaybackControllerTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(600))
         XCTAssertNil(controller.skip, "the first title's intro, answered late, is not offered in the second")
     }
+
+    // MARK: Leaving the screen while a title opens, or after it ended
+
+    private func slowToOpen(_ delay: TimeInterval) -> PlaybackController {
+        let controller = PlaybackController(engineFactory: { [unowned self] in
+            let engine = FakeEngine()
+            engine.prepareDelay = delay
+            self.engines.append(engine)
+            return engine
+        }, preferences: prefs, capabilities: PlaybackCapabilities(av1: false))
+        controller.progressInterval = 0.2
+        return controller
+    }
+
+    /// The phone is locked while the film is still opening: it must not start playing with the screen off
+    /// (the iPhone app may play sound in the background, so it would).
+    func testATitleStillOpeningWhenTheAppLeavesTheScreenOpensPaused() async {
+        let controller = slowToOpen(0.3)
+        let service = FakeService(item: movie())
+        controller.start(item: service.item, resume: false, service: service)
+        let opening = await eventually { !self.engines.isEmpty && !self.engines[0].prepared.isEmpty }
+        XCTAssertTrue(opening)
+        controller.enteredBackground()
+        let opened = await eventually { controller.session != nil }
+        XCTAssertTrue(opened, "\(controller.status)")
+        let engine = engines[0]
+        engine.send(.state(.paused))          // what the real engine says once open and not asked to play
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(engine.isPlaying, "nothing plays behind a locked screen")
+        XCTAssertFalse(controller.isPlaying)
+        XCTAssertEqual(controller.status, .paused)
+        XCTAssertTrue(service.recorded.contains("start:ps1"), "the server still hears that it opened: \(service.recorded)")
+
+        controller.returnedToForeground()
+        let redrawn = await eventually { engine.seeks.last == 0 }
+        XCTAssertTrue(redrawn, "back on screen the frame is drawn, as after any time away: \(engine.seeks)")
+        XCTAssertFalse(engine.isPlaying, "and it waits for the user to play")
+        controller.play()
+        XCTAssertTrue(engine.isPlaying)
+    }
+
+    func testLeavingBeforeTheServerWasEvenAskedOpensPausedToo() async {
+        let controller = makeController()
+        let service = FakeService(item: movie())
+        controller.start(item: service.item, resume: false, service: service)
+        controller.enteredBackground()        // no engine yet
+        let opened = await eventually { controller.session != nil }
+        XCTAssertTrue(opened, "\(controller.status)")
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(engines[0].isPlaying)
+    }
+
+    func testBackOnScreenBeforeItOpenedPlaysAsUsual() async {
+        let controller = slowToOpen(0.3)
+        let service = FakeService(item: movie())
+        controller.start(item: service.item, resume: false, service: service)
+        let opening = await eventually { !self.engines.isEmpty && !self.engines[0].prepared.isEmpty }
+        XCTAssertTrue(opening)
+        controller.enteredBackground()
+        controller.returnedToForeground()
+        let playing = await eventually { self.engines[0].isPlaying }
+        XCTAssertTrue(playing, "it plays as if nothing happened")
+        XCTAssertTrue(engines[0].seeks.isEmpty, "there was no frame to redraw")
+    }
+
+    func testATitleStartedAfterTimeAwayPlays() async {
+        let (controller, _, engine) = await started()
+        controller.play()
+        controller.enteredBackground()
+        XCTAssertFalse(engine.isPlaying)
+        // Something starts another title before the player hears it is back on screen (a Top Shelf link).
+        let other = FakeService(item: movie())
+        controller.start(item: other.item, resume: false, service: other)
+        let playing = await eventually { self.engines.count == 2 && self.engines[1].isPlaying }
+        XCTAssertTrue(playing, "the earlier time away does not hold a new title back")
+        controller.returnedToForeground()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(engines[1].isPlaying)
+        XCTAssertTrue(engines[1].seeks.isEmpty, "and nothing of the earlier title is redrawn")
+    }
+
+    func testComingBackAfterTheEndLeavesTheStopAsTheLastWord() async {
+        let (controller, service, engine) = await started()
+        engine.send(.state(.playing))
+        engine.currentTime = 600
+        engine.send(.state(.ended))
+        let stopped = await eventually { service.recorded.contains("stopped:ps1:600") }
+        XCTAssertTrue(stopped, "\(service.recorded)")
+        try? await Task.sleep(for: .milliseconds(100))
+        let before = service.recorded
+        controller.enteredBackground()
+        controller.returnedToForeground()
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(engine.seeks.isEmpty, "the end screen is up: no seek")
+        XCTAssertEqual(service.recorded, before, "no progress and no new start after the stop")
+        XCTAssertEqual(controller.status, .ended)
+    }
 }

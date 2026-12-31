@@ -283,7 +283,9 @@ final class PlaybackController {
             currentTime = start
             await beforePlay?(engine)
             try Task.checkCancellation()
-            if carry?.paused != true {
+            // Not behind a locked screen: the app left the screen while this was opening, so it opens paused,
+            // like anything that was playing then.
+            if carry?.paused != true, !pausedForBackground {
                 wantsToPlay = true
                 engine.play()
             }
@@ -344,6 +346,10 @@ final class PlaybackController {
         startTask?.cancel()
         switchTask?.cancel()
         subtitleTask?.cancel()
+        // A title started after this one is not held back by this one's time away.
+        backgroundTask?.cancel()
+        backgroundTask = nil
+        pausedForBackground = false
         followingTask?.cancel()
         followingTask = nil
         segmentsTask?.cancel()
@@ -672,16 +678,20 @@ final class PlaybackController {
     }
 
     private func pauseForBackground() {
-        guard engine != nil else { return }
+        // Also while a title is still opening (no engine yet, or not playing yet): `begin` then opens it paused.
         pausedForBackground = true
-        if wantsToPlay { pause() }
+        if engine != nil, wantsToPlay { pause() }
     }
 
     /// Back on screen: the layer dropped its picture while away, so draw the current frame again.
     func returnedToForeground() {
         backgroundTask?.cancel()
-        guard pausedForBackground, engine != nil else { return }
+        guard pausedForBackground else { return }
         pausedForBackground = false
+        // Only an open title has a frame to redraw. One still opening (no session yet) starts as usual; after
+        // the end or a failure the stop has been reported, and a seek's progress report would undo that.
+        guard engine != nil, session != nil, status != .ended else { return }
+        if case .failed = status { return }
         let at = position
         Task { await seek(to: at) }
     }
