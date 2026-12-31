@@ -89,6 +89,7 @@ struct PhonePlayerView: View {
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
+                if player.status == .ended, player.upNext != nil, !locked { nextEpisodeButton }
                 if controlsVisible && !locked { controls.transition(.opacity) }
                 if locked && unlockVisible { unlockButton.transition(.opacity) }
                 if hold.isHolding { holdBadge.transition(.opacity) }
@@ -236,6 +237,20 @@ struct PhonePlayerView: View {
             try? await Task.sleep(for: .seconds(3))
             withAnimation { unlockVisible = false }
         }
+    }
+
+    /// At the end of an episode with another one behind it, whether the controls show or not.
+    private var nextEpisodeButton: some View {
+        Button { model.playNext() } label: {
+            Label("Next Episode", systemImage: "forward.end.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 20).frame(height: 48)
+                .background(BrowserStyle.accent, in: Capsule())
+        }
+        .foregroundStyle(.black)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 56)
+        .padding(.bottom, 84)
     }
 
     private var unlockButton: some View {

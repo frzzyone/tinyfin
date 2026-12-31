@@ -127,9 +127,22 @@ final class Downloads {
         }
         let watched = { (data: UserItemData?) in data?.lastPlayedDate.flatMap(ProgressQueue.date) ?? .distantPast }
         let userData = watched(item.userData) > watched(record.item.userData) ? item.userData : record.item.userData
-        return LocalPlaybackService(record: record, folder: store.folder(record.id), userData: userData) { [weak self] id, position, stopped in
+        return LocalPlaybackService(record: record, folder: store.folder(record.id), userData: userData,
+                                    whatFollows: { [weak self] item in await self?.following(item) ?? nil }) { [weak self] id, position, stopped in
             Task { @MainActor in self?.played(id, position: position, stopped: stopped) }
         }
+    }
+
+    /// The episode after a downloaded one, for the player's Next Episode. The server's order when it answers:
+    /// the next one need not be on the phone. Offline, or when the server doesn't answer, the next one that is.
+    func following(_ item: BaseItem) async -> BaseItem? {
+        guard item.type == .episode else { return nil }
+        if isOnline, let server = server(), let seriesId = item.seriesId {
+            if let list = try? await server.episodes(seriesId: seriesId, from: item.id, limit: 2) {
+                return list.first { $0.id != item.id }
+            }
+        }
+        return DownloadPlanner.nextOnPhone(after: item, in: records)
     }
 
     // MARK: Starting

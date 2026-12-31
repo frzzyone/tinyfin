@@ -108,6 +108,13 @@ struct DebugChecks {
             await click(window, at: 0.2) // away from Play Again in the middle
             await wait(0.8)
             check("click at the end does nothing", player.status == .ended, "status \(player.status)")
+            // An episode with another one behind it: Return is the end screen's Next Episode.
+            if let next = player.upNext {
+                key(window, "\r", code: 36)
+                let started = await waitUntil(30) { player.item?.id == next.id && player.status == .playing }
+                check("Return at the end plays the next episode", started,
+                      "playing \(player.item?.displayName ?? "nothing"), status \(player.status)")
+            }
         }
         report("DONE")
     }

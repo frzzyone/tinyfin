@@ -730,4 +730,113 @@ final class PlaybackControllerTests: XCTestCase {
         let loaded = await eventually { engine.externalCues != nil }
         XCTAssertTrue(loaded)
     }
+
+    // MARK: What follows an episode
+
+    private func episode(_ id: String) -> BaseItem {
+        var item = movie()
+        item.id = id
+        item.type = .episode
+        item.seriesId = "s1"
+        return item
+    }
+
+    private func followingAsked(_ service: FakeService) -> [String] {
+        service.recorded.filter { $0.hasPrefix("following:") }
+    }
+
+    func testAnEpisodeLearnsWhatFollowsIt() async {
+        let controller = makeController()
+        let service = FakeService(item: episode("e1"))
+        service.nextEpisode = episode("e2")
+        // The card that was pressed can be a bare one (a link from the Top Shelf): the server's item is asked about.
+        controller.start(item: BaseItem(id: "e1", name: "One", type: .episode), resume: false, service: service)
+        XCTAssertNil(controller.upNext, "not before the server has said")
+        let found = await eventually { controller.upNext?.id == "e2" }
+        XCTAssertTrue(found)
+        XCTAssertEqual(followingAsked(service), ["following:e1:s1"])
+    }
+
+    func testWhatFollowsIsAskedOncePerTitle() async {
+        let controller = makeController()
+        let service = FakeService(item: episode("e1"))
+        service.nextEpisode = episode("e2")
+        controller.start(item: service.item, resume: false, service: service)
+        let ready = await eventually { controller.upNext != nil && controller.session != nil }
+        XCTAssertTrue(ready)
+        controller.retry()
+        let again = await eventually { self.engines.count == 2 && controller.session != nil }
+        XCTAssertTrue(again, "\(controller.status)")
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(controller.upNext?.id, "e2", "a retry keeps it")
+        XCTAssertEqual(followingAsked(service).count, 1, "and does not ask again")
+    }
+
+    func testNothingFollowsAFilmOrALastEpisode() async {
+        let (controller, service, _) = await started()
+        let asked = await eventually { !self.followingAsked(service).isEmpty }
+        XCTAssertTrue(asked, "the service is asked: it knows what a film is")
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(controller.upNext)
+    }
+
+    func testAFailedLookupLeavesNothingNextAndPlaybackAlone() async {
+        let controller = makeController()
+        let service = FakeService(item: episode("e1"))
+        service.nextEpisode = episode("e2")
+        service.followingError = URLError(.timedOut)
+        controller.start(item: service.item, resume: false, service: service)
+        let playing = await eventually { controller.session != nil }
+        XCTAssertTrue(playing, "\(controller.status)")
+        let asked = await eventually { !self.followingAsked(service).isEmpty }
+        XCTAssertTrue(asked)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(controller.upNext)
+        if case .failed = controller.status { XCTFail("a failed lookup is not a playback error") }
+        XCTAssertNil(controller.switchError)
+    }
+
+    func testWhatFollowsIsForgottenWhenAnotherTitleStarts() async {
+        let controller = makeController()
+        let first = FakeService(item: episode("e1"))
+        first.nextEpisode = episode("e2")
+        first.followingDelay = 0.3
+        controller.start(item: first.item, resume: false, service: first)
+        let asked = await eventually { !self.followingAsked(first).isEmpty }
+        XCTAssertTrue(asked)
+        let film = FakeService(item: movie())
+        controller.start(item: film.item, resume: false, service: film)
+        XCTAssertNil(controller.upNext)
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(controller.upNext, "the first title's late answer is not shown for the second")
+    }
+
+    func testStopForgetsWhatFollowsAndTheNextTitleAsksAgain() async {
+        let controller = makeController()
+        let service = FakeService(item: episode("e1"))
+        service.nextEpisode = episode("e2")
+        controller.start(item: service.item, resume: false, service: service)
+        let found = await eventually { controller.upNext?.id == "e2" }
+        XCTAssertTrue(found)
+        controller.stop()
+        XCTAssertNil(controller.upNext)
+        service.item = episode("e2")
+        service.nextEpisode = episode("e3")
+        controller.start(item: service.item, resume: false, service: service)
+        let next = await eventually { controller.upNext?.id == "e3" }
+        XCTAssertTrue(next)
+        XCTAssertEqual(followingAsked(service), ["following:e1:s1", "following:e2:s1"])
+    }
+
+    func testTheEndKeepsWhatFollows() async {
+        let controller = makeController()
+        let service = FakeService(item: episode("e1"))
+        service.nextEpisode = episode("e2")
+        controller.start(item: service.item, resume: false, service: service)
+        let found = await eventually { controller.upNext?.id == "e2" && controller.session != nil }
+        XCTAssertTrue(found)
+        engines.last!.send(.state(.ended))
+        XCTAssertEqual(controller.status, .ended)
+        XCTAssertEqual(controller.upNext?.id, "e2", "the end screen offers it")
+    }
 }

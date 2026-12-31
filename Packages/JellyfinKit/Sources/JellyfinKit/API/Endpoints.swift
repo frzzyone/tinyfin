@@ -179,6 +179,14 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// The episode after this one in its series, across seasons; nil for the last one, and for anything that
+    /// isn't an episode of a known series (asked nothing then).
+    public func episode(after item: BaseItem) async throws -> BaseItem? {
+        guard item.type == .episode, let seriesId = item.seriesId else { return nil }
+        // The server's list starts with the episode itself.
+        return try await episodes(seriesId: seriesId, from: item.id, limit: 2).first { $0.id != item.id }
+    }
+
     /// All of a series' episodes, every season, in order, with the user's data; episodes missing
     /// from the library left out.
     public func allEpisodes(seriesId: String) async throws -> [BaseItem] {

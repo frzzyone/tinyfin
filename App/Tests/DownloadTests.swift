@@ -387,7 +387,10 @@ final class DownloadsTests: XCTestCase {
         func nextUp(limit: Int, seriesId: String?) async throws -> [BaseItem] {
             seriesId.map { nextUpBySeries[$0].map { [$0] } ?? [] } ?? nextUpRow
         }
+        /// Each ask for the episodes from one on: "series:from:limit".
+        var episodeAsks: [String] = []
         func episodes(seriesId: String, from startItemId: String, limit: Int) async throws -> [BaseItem] {
+            episodeAsks.append("\(seriesId):\(startItemId):\(limit)")
             guard let coming = coming[seriesId] else { throw JellyfinError.noPlayableStream(nil) }
             return Array(coming.prefix(limit))
         }
@@ -1206,6 +1209,89 @@ final class DownloadsTests: XCTestCase {
         await downloads.sync()
         XCTAssertEqual(downloads.records.map(\.id).sorted(), ["e4", "e6"], "three asked for, e5 already watched")
         XCTAssertEqual(Set(downloads.records.map(\.kind)), [.forYou])
+    }
+
+    // MARK: What follows a downloaded episode
+
+    func episode(_ id: String, series: String = "show", season: Int = 1, number: Int) -> BaseItem {
+        var item = film(id)
+        item.type = .episode
+        item.seriesId = series
+        item.parentIndexNumber = season
+        item.indexNumber = number
+        return item
+    }
+
+    /// Downloads with these on the phone, finished.
+    func downloadsHolding(_ items: [BaseItem]) async throws -> Downloads {
+        let downloads = makeDownloads()
+        for item in items {
+            server.items[item.id] = item
+            server.streams[item.id] = stream(item, copy: false)
+            await downloads.download(item)
+            try await finish(downloads, item.id)
+        }
+        return downloads
+    }
+
+    func testTheServerSaysWhatFollowsADownloadedEpisode() async throws {
+        let e1 = episode("e1", number: 1), e2 = episode("e2", number: 2), e3 = episode("e3", number: 3)
+        let downloads = try await downloadsHolding([e1, e3])
+        server.coming["show"] = [e1, e2]
+        server.episodeAsks = []
+        let next = await downloads.following(e1)
+        XCTAssertEqual(next?.id, "e2", "the server's order, though the next one on the phone is e3")
+        // The player asks through the download's own service.
+        let service = try XCTUnwrap(downloads.playbackService(for: e1))
+        let asked = try await service.following(e1)
+        XCTAssertEqual(asked?.id, "e2")
+        XCTAssertEqual(server.episodeAsks, ["show:e1:2", "show:e1:2"])
+    }
+
+    func testWithoutTheServerTheNextEpisodeOnThePhoneFollows() async throws {
+        let e1 = episode("e1", number: 1), e3 = episode("e3", number: 3), s2e1 = episode("s2e1", season: 2, number: 1)
+        let downloads = try await downloadsHolding([s2e1, episode("other", series: "another", number: 2), e3, e1])
+        // Still downloading: not offered.
+        let e2 = episode("e2", number: 2)
+        server.items["e2"] = e2
+        server.streams["e2"] = stream(e2, copy: false)
+        await downloads.download(e2)
+        XCTAssertEqual(downloads.record("e2")?.isDone, false)
+        server.episodeAsks = []
+        downloads.isOnline = false
+        var next = await downloads.following(e1)
+        XCTAssertEqual(next?.id, "e3", "the next one that is on the phone, finished")
+        next = await downloads.following(e3)
+        XCTAssertEqual(next?.id, "s2e1", "on into the next season")
+        next = await downloads.following(s2e1)
+        XCTAssertNil(next)
+        var unnumbered = BaseItem(id: "u", name: "u", type: .episode)
+        unnumbered.seriesId = "show"
+        next = await downloads.following(unnumbered)
+        XCTAssertNil(next, "no numbers to go by: no guess")
+        XCTAssertEqual(server.episodeAsks, [], "offline: the server is not asked")
+        // Online, but the server doesn't answer (the fake throws for a series it has no list for): the same.
+        downloads.isOnline = true
+        next = await downloads.following(e1)
+        XCTAssertEqual(next?.id, "e3")
+        XCTAssertEqual(server.episodeAsks, ["show:e1:2"])
+    }
+
+    func testNothingFollowsTheLastEpisodeOrAFilm() async throws {
+        let e1 = episode("e1", number: 1), e2 = episode("e2", number: 2), dune = film("dune")
+        let downloads = try await downloadsHolding([e1, e2, dune])
+        server.coming["show"] = [e2]   // the server sends the last one alone
+        server.episodeAsks = []
+        var next = await downloads.following(e2)
+        XCTAssertNil(next, "the server said it is the last: an earlier one on the phone doesn't follow")
+        next = await downloads.following(dune)
+        XCTAssertNil(next)
+        XCTAssertEqual(server.episodeAsks, ["show:e2:2"], "a film asks nothing")
+        downloads.isOnline = false
+        next = await downloads.following(e2)
+        XCTAssertNil(next, "offline too: nothing later is on the phone")
+        next = await downloads.following(dune)
+        XCTAssertNil(next)
     }
 }
 

@@ -142,6 +142,23 @@ final class FakeService: PlaybackService, @unchecked Sendable {
         record("stopped:\(report.playSessionId ?? "-"):\(Int(Ticks.seconds(report.positionTicks)))")
     }
     func endEncoding(playSessionId: String) async throws { record("endEncoding:\(playSessionId)") }
+
+    /// What follows the item (the next episode), how late the answer is, or the error instead. The wait
+    /// cannot be cancelled: a late answer really arrives.
+    var nextEpisode: BaseItem?
+    var followingDelay: TimeInterval = 0
+    var followingError: Error?
+    func following(_ item: BaseItem) async throws -> BaseItem? {
+        record("following:\(item.id):\(item.seriesId ?? "-")")
+        if followingDelay > 0 {
+            let delay = followingDelay
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { done.resume() }
+            }
+        }
+        if let followingError { throw followingError }
+        return nextEpisode
+    }
 }
 
 /// PGS shown from 1 to 3 s and from 4 s on (`scripts/make-fixtures.sh`).

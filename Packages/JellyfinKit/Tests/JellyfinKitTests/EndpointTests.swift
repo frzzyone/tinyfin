@@ -435,4 +435,36 @@ final class FormatBadgeTests: XCTestCase {
         XCTAssertEqual(item.remainingSeconds, 480)
         XCTAssertNil(BaseItem(id: "j").remainingSeconds)
     }
+
+    func testTheEpisodeAfterOne() async throws {
+        let server = StubServer()
+        server.on("GET", "/Shows/s/Episodes", json: #"{"Items":[{"Id":"e2","Type":"Episode"},{"Id":"e3","Type":"Episode"}]}"#)
+        var episode = BaseItem(id: "e2", type: .episode)
+        episode.seriesId = "s"
+        let next = try await server.client().episode(after: episode)
+        XCTAssertEqual(next?.id, "e3")
+        let request = server.lastRequest(path: "/Shows/s/Episodes")
+        XCTAssertEqual(queryValue(request, "startItemId"), "e2")
+        XCTAssertEqual(queryValue(request, "limit"), "2")
+        XCTAssertEqual(queryValue(request, "isMissing"), "false")
+    }
+
+    func testNothingComesAfterTheLastEpisodeOrAFilm() async throws {
+        // The last episode: the server sends it alone.
+        let server = StubServer()
+        server.on("GET", "/Shows/s/Episodes", json: #"{"Items":[{"Id":"e9","Type":"Episode"}]}"#)
+        var last = BaseItem(id: "e9", type: .episode)
+        last.seriesId = "s"
+        let none = try await server.client().episode(after: last)
+        XCTAssertNil(none)
+        XCTAssertEqual(server.requests.count, 1)
+        // A film, and an episode whose series isn't known, ask the server nothing.
+        var film = BaseItem(id: "m", type: .movie)
+        film.seriesId = "s"
+        let afterFilm = try await server.client().episode(after: film)
+        XCTAssertNil(afterFilm)
+        let afterOrphan = try await server.client().episode(after: BaseItem(id: "e1", type: .episode))
+        XCTAssertNil(afterOrphan)
+        XCTAssertEqual(server.requests.count, 1, "no request for those")
+    }
 }

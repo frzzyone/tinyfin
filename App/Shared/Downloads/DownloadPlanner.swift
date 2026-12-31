@@ -73,6 +73,31 @@ enum DownloadPlanner {
         return wanted
     }
 
+    /// Without the server: the episode on the phone that comes next in the series, by season and episode number.
+    /// Finished downloads only. Nil when the episode has no number to go by.
+    static func nextOnPhone(after item: BaseItem, in records: [DownloadRecord]) -> BaseItem? {
+        guard item.type == .episode, let seriesId = item.seriesId, let number = item.indexNumber else { return nil }
+        let season = item.parentIndexNumber ?? 1
+        var best: BaseItem?
+        var bestSeason = 0
+        var bestNumber = 0
+        for record in records where record.isDone {
+            let candidate = record.item
+            guard candidate.type == .episode, candidate.seriesId == seriesId,
+                  let candidateNumber = candidate.indexNumber, candidate.id != item.id else { continue }
+            let candidateSeason = candidate.parentIndexNumber ?? 1
+            // Later than `item` in the series: another season, or this season with a higher number.
+            guard candidateSeason > season || (candidateSeason == season && candidateNumber > number) else { continue }
+            // The smallest place that is greater than `item`'s.
+            if best == nil || candidateSeason < bestSeason || (candidateSeason == bestSeason && candidateNumber < bestNumber) {
+                best = candidate
+                bestSeason = candidateSeason
+                bestNumber = candidateNumber
+            }
+        }
+        return best
+    }
+
     /// What a download counts against the budget: its real size once done, the estimate before.
     static func bytes(_ record: DownloadRecord) -> Int64 {
         record.isDone ? record.receivedBytes : max(record.expectedBytes, record.receivedBytes)

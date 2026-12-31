@@ -22,6 +22,8 @@ struct PhoneTabsView: View {
     var body: some View {
         dressed
         .onChange(of: model.player.status) { was, now in playerChanged(from: was, to: now) }
+        // The player went on to the next episode: that is the title to refresh when it stops.
+        .onChange(of: model.player.item?.id) { _, id in if let id { lastPlayedID = id } }
         // In or out of offline browsing: every page follows; back online, the downloads catch up.
         .onChange(of: model.reachability.isOffline) { _, offline in
             Task {

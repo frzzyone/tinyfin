@@ -143,6 +143,9 @@ final class AppModel {
 
     /// Starts playback of an item in the player window (one playback at a time).
     func play(_ item: BaseItem, resume: Bool) {
+        #if DEBUG
+        debugAutoEnd()
+        #endif
         #if os(iOS)
         // A downloaded title plays from the phone, connected or not.
         if let local = downloads.playbackService(for: item) {
@@ -154,6 +157,39 @@ final class AppModel {
         guard let client else { return }
         player.start(item: item, resume: resume, service: JellyfinPlaybackService(client: client))
     }
+
+    /// The end screen's Next Episode: the episode after the one that played, from the phone when it is there,
+    /// carried on from where it was left if it was started before.
+    func playNext() {
+        guard let next = player.upNext else { return }
+        play(next, resume: true)
+    }
+
+    #if DEBUG
+    @ObservationIgnored private var autoNextDone = false
+
+    /// TJ_AUTOEND=<seconds>: that long after a title starts, jump to 3 s before its end, to see the end screen.
+    /// With TJ_AUTONEXT=1 the first end screen's Next Episode is then pressed, once.
+    private func debugAutoEnd() {
+        let env = ProcessInfo.processInfo.environment
+        guard let wait = env["TJ_AUTOEND"].flatMap(Double.init) else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            guard player.duration > 10 else { return }
+            await player.seek(to: player.duration - 3)
+            guard env["TJ_AUTONEXT"] != nil, !autoNextDone else { return }
+            var tries = 0
+            while tries < 60, !(player.status == .ended && player.upNext != nil) {
+                try? await Task.sleep(for: .seconds(0.5))
+                tries += 1
+            }
+            guard player.status == .ended, player.upNext != nil else { return }
+            try? await Task.sleep(for: .seconds(4))   // long enough to capture the end screen
+            autoNextDone = true
+            playNext()
+        }
+    }
+    #endif
 
     /// Signs out; on the iPhone, downloads and saved pages go too, after what was watched is sent.
     func signOut() async {

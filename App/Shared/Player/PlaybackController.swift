@@ -66,6 +66,9 @@ final class PlaybackController {
     private(set) var audioOptions: [AudioOption] = []
     /// Empty when the file has fewer than two (a single "chapter" is no help).
     private(set) var chapters: [ChapterMark] = []
+    /// The episode after the one playing, once the service has said; nil for a film, a last episode,
+    /// and until the answer is in.
+    private(set) var upNext: BaseItem?
     /// Pictures to show while scrubbing; nil when the server has none for this title, or for a download.
     private(set) var previews: TrickplayPreviews?
     private(set) var selectedAudio: Int?
@@ -129,6 +132,7 @@ final class PlaybackController {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var switchTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
+    @ObservationIgnored private var followingTask: Task<Void, Never>?
     @ObservationIgnored private var progressTimer: Timer?
     @ObservationIgnored private var uiTimer: Timer?
     @ObservationIgnored private var externalCues: [Int: [SubtitleCue]] = [:]
@@ -207,6 +211,7 @@ final class PlaybackController {
             case .at(let time): start = time
             }
             chapters = Self.chapters(full)
+            findWhatFollows(full)
             let sourceHeight = full.mediaSources?.first?.videoStream?.height
             qualityOptions = service.isDownloaded ? [] : QualitySelection.visibleOptions(sourceHeight: sourceHeight)
             let quality = requested ?? QualitySelection.startingQuality(
@@ -296,6 +301,17 @@ final class PlaybackController {
         }
     }
 
+    /// Asks once per title what follows it: a retry or a quality switch (which run `begin` again) keep the answer.
+    private func findWhatFollows(_ item: BaseItem) {
+        guard followingTask == nil, let service else { return }
+        followingTask = Task { [weak self] in
+            let next = try? await service.following(item)
+            // Another title started meanwhile: its answer is not this one.
+            guard !Task.isCancelled else { return }
+            self?.upNext = next
+        }
+    }
+
     /// The server's pick for the user's preferences (the picture track it burns in, or its default),
     /// and the track to show: that one, or the SDH one beside it on the iPhone.
     private func startingSubtitle(_ stream: ResolvedStream) -> (pick: Int, shown: Int)? {
@@ -311,9 +327,12 @@ final class PlaybackController {
         startTask?.cancel()
         switchTask?.cancel()
         subtitleTask?.cancel()
+        followingTask?.cancel()
+        followingTask = nil
         stopEngine(report: true)
         item = nil
         previews = nil
+        upNext = nil
         pictureFile = nil
         pictureFileMissing = []
         status = .idle

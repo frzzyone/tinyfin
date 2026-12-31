@@ -20,6 +20,8 @@ protocol PlaybackService: PlaybackReporter {
     func primaryImageURL(for item: BaseItem) -> URL?
     /// One sheet of the item's trickplay pictures (scrub previews).
     func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data
+    /// The episode after this one, for the end screen's Next Episode; nil for a film or a series' last episode.
+    func following(_ item: BaseItem) async throws -> BaseItem?
     /// A copy on the phone: no quality to choose, and nothing the server could burn in.
     var isDownloaded: Bool { get }
 }
@@ -73,6 +75,8 @@ struct JellyfinPlaybackService: PlaybackService {
     func trickplaySheet(itemId: String, mediaSourceId: String, width: Int, index: Int) async throws -> Data {
         try await client.trickplaySheet(itemId: itemId, mediaSourceId: mediaSourceId, width: width, index: index)
     }
+
+    func following(_ item: BaseItem) async throws -> BaseItem? { try await client.episode(after: item) }
 
     func reportStart(_ report: PlaybackReport) async throws { try await client.reportStart(report) }
     func reportProgress(_ report: PlaybackReport) async throws { try await client.reportProgress(report) }

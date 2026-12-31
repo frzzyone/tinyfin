@@ -53,6 +53,7 @@ struct TVPlayerView: View {
                 VStack(spacing: 20) {
                     Label("Watched", systemImage: "checkmark.circle.fill").font(.system(size: 28, weight: .semibold))
                     HStack(spacing: 24) {
+                        if player.upNext != nil { Button("Next Episode") { model.playNext() } }
                         Button("Play Again") { player.togglePlayPause() }
                         Button("Close", action: onClose)
                     }

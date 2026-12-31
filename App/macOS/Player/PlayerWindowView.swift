@@ -64,19 +64,7 @@ struct PlayerWindowView: View {
             if player.status == .idle && player.item == nil {
                 Text("Nothing is playing").foregroundStyle(.secondary)
             }
-            if player.status == .ended {
-                // The last frame stays up; say so and offer the two things worth doing.
-                VStack(spacing: 14) {
-                    Label("Watched", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold))
-                    HStack(spacing: 12) {
-                        Button("Play Again") { player.togglePlayPause() }.keyboardShortcut(.defaultAction)
-                        Button("Close") { window?.close() }
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(24)
-                .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
-            }
+            if player.status == .ended { endScreen }
             PlayerControls(player: player, pip: pip, scrubbing: $scrubbing, seeking: $seeking, overControls: $overControls,
                            toggleFullScreen: toggleFullScreen)
                 .opacity(controlsVisible ? 1 : 0)
@@ -92,7 +80,7 @@ struct PlayerWindowView: View {
         .onKeyPress(keys: [.space, .return, .leftArrow, .rightArrow, .upArrow, .downArrow, .escape, .tab, .pageUp,
                            .pageDown, "f", "m", "s",
                            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) { press in
-            // At the end, Return is the end screen's Play Again.
+            // At the end, Return is the end screen's default button (Next Episode, or Play Again).
             if press.key == .return && player.status == .ended { return .ignored }
             handle(press.key)
             return .handled
@@ -127,6 +115,26 @@ struct PlayerWindowView: View {
             window?.title = player.item?.displayName ?? "Player"
             Gamepad.playerWindow = window
         }
+    }
+
+    /// The last frame stays up; say so and offer what is worth doing. After an episode with another one
+    /// behind it, Next Episode is the default button (Return).
+    private var endScreen: some View {
+        VStack(spacing: 14) {
+            Label("Watched", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold))
+            HStack(spacing: 12) {
+                if player.upNext != nil {
+                    Button("Next Episode") { model.playNext() }.keyboardShortcut(.defaultAction)
+                    Button("Play Again") { player.togglePlayPause() }
+                } else {
+                    Button("Play Again") { player.togglePlayPause() }.keyboardShortcut(.defaultAction)
+                }
+                Button("Close") { window?.close() }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(24)
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func clickToPause() {

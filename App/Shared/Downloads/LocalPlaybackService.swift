@@ -9,6 +9,8 @@ struct LocalPlaybackService: PlaybackService {
     /// Where the user is, when the phone knows better than the record (viewing not yet sent, or a
     /// fresher card from the server).
     var userData: UserItemData?
+    /// What follows this download (`Downloads.following`); nothing for a service made without it.
+    var whatFollows: @Sendable (BaseItem) async -> BaseItem? = { _ in nil }
     /// Every progress tick and the stop (`stopped`), with the position.
     var onReport: @Sendable (_ itemId: String, _ positionSeconds: Double, _ stopped: Bool) -> Void
 
@@ -49,6 +51,9 @@ struct LocalPlaybackService: PlaybackService {
         let poster = folder.appendingPathComponent(Self.posterFile)
         return FileManager.default.fileExists(atPath: poster.path) ? poster : nil
     }
+
+    /// The next episode, from the server's order or the phone's own downloads.
+    func following(_ item: BaseItem) async throws -> BaseItem? { await whatFollows(item) }
 
     func reportStart(_ report: PlaybackReport) async throws {}
     func reportProgress(_ report: PlaybackReport) async throws { onReport(report.itemId, Ticks.seconds(report.positionTicks), false) }

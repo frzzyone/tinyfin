@@ -31,6 +31,8 @@ struct BrowserView: View {
         // A page opened takes the keys. One left because of typing leaves them with the field.
         .onChange(of: browser.pages) { was, now in if now.count > was.count { search.leave() } }
         .onChange(of: model.player.status) { was, now in playerChanged(from: was, to: now) }
+        // The player went on to the next episode: that is the title to refresh when it stops.
+        .onChange(of: model.player.item?.id) { _, id in if let id { lastPlayedID = id } }
         .onChange(of: libraries?.state.value?.map(\.id)) { _, ids in
             browser.tabs = [.home] + (ids ?? []).map { BrowserTab.library($0) }
         }
