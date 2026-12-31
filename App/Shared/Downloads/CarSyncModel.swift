@@ -42,6 +42,9 @@ final class CarSyncModel {
     static weak var current: CarSyncModel?
     @ObservationIgnored private var again = false
     @ObservationIgnored private var againInteractive = false
+    /// A confirmation tapped while a sync was running (Remove from car, Replace): it goes with the run after.
+    @ObservationIgnored private var againConfirmRemoval = false
+    @ObservationIgnored private var againReplace = false
     /// Keeps the app running until a sync is done (the iPhone sets it: `BackgroundTime`); returns
     /// what ends that.
     static var keepAlive: (@MainActor (String) -> () -> Void)?
@@ -114,6 +117,8 @@ final class CarSyncModel {
         if let running {
             again = true
             againInteractive = againInteractive || interactive
+            againConfirmRemoval = againConfirmRemoval || confirmRemoval
+            againReplace = againReplace || replace
             await running.value
             return
         }
@@ -124,10 +129,15 @@ final class CarSyncModel {
             repeat {
                 // A run after takes whether anyone who asked meanwhile is on screen (to offer pairing).
                 let interactive = first ? interactive : againInteractive
+                // The first run takes its caller's; any run takes one tapped meanwhile.
+                let confirmRemoval = (first && confirmRemoval) || againConfirmRemoval
+                let replace = (first && replace) || againReplace
                 again = false
                 againInteractive = false
-                await run(interactive: interactive, findFor: first ? seconds : 0, confirmRemoval: first && confirmRemoval,
-                          replace: first && replace)
+                againConfirmRemoval = false
+                againReplace = false
+                await run(interactive: interactive, findFor: first ? seconds : 0, confirmRemoval: confirmRemoval,
+                          replace: replace)
                 first = false
             } while again
         }
@@ -137,9 +147,13 @@ final class CarSyncModel {
         // Asked for in the moment between the last run's end and here: run it now.
         if again {
             let interactive = againInteractive
+            let confirmRemoval = againConfirmRemoval
+            let replace = againReplace
             again = false
             againInteractive = false
-            await sync(interactive: interactive)
+            againConfirmRemoval = false
+            againReplace = false
+            await sync(interactive: interactive, confirmRemoval: confirmRemoval, replace: replace)
         }
     }
 

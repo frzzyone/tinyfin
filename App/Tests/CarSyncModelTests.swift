@@ -402,4 +402,50 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(model.state, .full)
         XCTAssertEqual(transfer.cancelled, 1)
     }
+
+    // MARK: A confirmation tapped while a sync is running
+
+    /// Starts a sync of the app's own (a download finished, say) and returns once it is under way.
+    private func syncUnderWay(_ model: CarSyncModel) async -> Task<Void, Never> {
+        let own = Task { await model.sync(interactive: false) }
+        let deadline = Date().addingTimeInterval(2)
+        while model.state != .syncing, Date() < deadline { await Task.yield() }
+        XCTAssertEqual(model.state, .syncing, "the app's own sync is running")
+        return own
+    }
+
+    func testReplaceTappedWhileASyncIsRunningStillReplaces() async throws {
+        let (model, _) = try makeModel(["finch"])
+        await pair(model)
+        await settle()
+        account = CarAccount(serverId: "https://other.example", userId: "someone")
+        await model.sync(interactive: true)
+        XCTAssertEqual(model.state, .anotherAccount)
+
+        let own = await syncUnderWay(model)
+        await model.sync(interactive: true, replace: true)   // the user confirms Replace meanwhile
+        await own.value
+        XCTAssertEqual(model.state, .ready, "the tap is not lost to the sync that was running")
+        let catalog = try await box.state()["catalog"] as? [String: Any]
+        XCTAssertEqual(catalog?["serverId"] as? String, "https://other.example")
+    }
+
+    func testRemoveFromCarTappedWhileASyncIsRunningStillRemoves() async throws {
+        let (model, downloads) = try makeModel(["finch", "dune", "silo"])
+        await pair(model)
+        await settle()
+        downloads.delete(hex("finch"))
+        downloads.delete(hex("dune"))                         // two of the car's three: it asks first
+        await model.sync(interactive: true)
+        XCTAssertEqual(model.state, .confirmRemoval(count: 2, total: 3))
+
+        let own = await syncUnderWay(model)
+        await model.sync(interactive: true, confirmRemoval: true)   // the user taps Remove from car meanwhile
+        await own.value
+        XCTAssertEqual(model.state, .ready, "the tap is not lost to the sync that was running")
+        let files = try await box.files()
+        XCTAssertNil(files["\(hex("finch"))/video.ts"])
+        XCTAssertNil(files["\(hex("dune"))/video.ts"])
+        XCTAssertNotNil(files["\(hex("silo"))/video.ts"])
+    }
 }
