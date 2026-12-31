@@ -13,6 +13,8 @@ struct TVDetailView: View {
     @State private var series: SeriesModel?
     @State private var marking = false
     @State private var markError: String?
+    /// How many times the title was marked on this page: details asked for before a mark are older than it.
+    @State private var markCount = 0
     /// A series' play button arrives after Mark watched, to its left: it takes the focus then, once,
     /// if the focus is still where the page opened (on Mark watched).
     @FocusState private var playFocused: Bool
@@ -49,11 +51,13 @@ struct TVDetailView: View {
                 self.series = series
                 await series.showSaved()
                 async let loading: Void = series.load()
-                details = (try? await service.item(id: item.id)) ?? details
+                let marks = markCount
+                take(try? await service.item(id: item.id), askedAt: marks)
                 await loading
                 return
             }
-            details = (try? await client.item(id: item.id)) ?? details
+            let marks = markCount
+            take(try? await client.item(id: item.id), askedAt: marks)
             if isSeries || item.type == .series { await series?.refresh() }
         }
     }
@@ -140,9 +144,18 @@ struct TVDetailView: View {
         }
     }
 
+    /// The server's details, unless the title was marked while they were on their way: that answer is older than
+    /// the mark, so what the mark says about watching stays.
+    private func take(_ fresh: BaseItem?, askedAt marks: Int) {
+        guard var fresh else { return }
+        if marks != markCount { fresh.userData = shown.userData }
+        details = fresh
+    }
+
     private func mark(_ played: Bool) async {
         guard let client = model.client else { return }
         marking = true
+        markCount += 1
         defer { marking = false }
         let before = shown
         details = Marker.marked(before, played: played)
