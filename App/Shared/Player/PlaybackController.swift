@@ -576,8 +576,7 @@ final class PlaybackController {
         selectedSubtitle.flatMap { pictureFileMissing.contains($0) ? $0 : nil }
     }
 
-    private func performSwitch(quality: QualityPreset, burnIn: Int?, audio: Int?, persistQuality: Bool,
-                               then completion: (@MainActor () -> Void)? = nil) {
+    private func performSwitch(quality: QualityPreset, burnIn: Int?, audio: Int?, persistQuality: Bool) {
         guard let session, let service, let engine, let item else { return }
         // Already where the switch under way is going.
         if let pending = pendingSwitch, quality == pending.quality, burnIn == pending.burnIn, audio == pending.audio { return }
@@ -650,7 +649,6 @@ final class PlaybackController {
                     self.isSwitching = false
                 }
                 self.applySubtitleSource()
-                completion?()
             } catch where error is CancellationError || Task.isCancelled {
                 // Given up, or a newer switch or a restart replaced this one and owns the spinner. Whatever
                 // the engine failed with after that is not news.
