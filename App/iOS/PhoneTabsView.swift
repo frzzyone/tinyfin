@@ -141,6 +141,9 @@ struct PhoneTabsView: View {
                 }
                 if let page = link.flatMap({ BrowserPage(url: $0.url) }) { open(page) }
             }
+        } else if let id = env["TJ_AUTOPLAY_ITEM"], let item = try? await library.item(id: id) {
+            // TJ_AUTOPLAY_ITEM=<id> plays that title from its start.
+            play(item, resume: false)
         } else if env["TJ_AUTOPLAY"] != nil, let hero = rowsModel.hero { play(hero, resume: true) }
         #endif
     }

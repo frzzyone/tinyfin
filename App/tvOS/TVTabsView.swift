@@ -66,9 +66,9 @@ struct TVTabsView: View {
             // TJ_AUTOPLAY=1 plays the hero (TJ_TV_PANEL in the player opens the panel).
             let env = ProcessInfo.processInfo.environment
             if let name = env["TJ_BROWSER_TAB"] { tab = libraries.first { $0.displayName == name }?.id ?? name.lowercased() }
-            // TJ_AUTOPLAY=nextup plays the first Next up episode instead of the hero.
-            if env["TJ_AUTOPLAY"] == "nextup", let episode = home.rows.first(where: { $0.id == "nextUp" })?.items.first {
-                play(episode, resume: true)
+            // TJ_AUTOPLAY_ITEM=<id> plays that title from its start instead of the hero.
+            if let id = env["TJ_AUTOPLAY_ITEM"], let item = try? await client.item(id: id) {
+                play(item, resume: false)
             } else if env["TJ_AUTOPLAY"] != nil, let hero = home.hero { play(hero, resume: true) }
             // TJ_TV_OPEN=hero opens the hero's page, =series the series of the first Next up episode.
             switch env["TJ_TV_OPEN"] {

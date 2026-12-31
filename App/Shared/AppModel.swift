@@ -168,17 +168,23 @@ final class AppModel {
     #if DEBUG
     @ObservationIgnored private var autoNextDone = false
 
-    /// TJ_AUTOEND=<seconds>: that long after a title starts, jump to 3 s before its end, to see the end screen.
+    /// TJ_AUTOEND=<seconds>: that long after a title starts (and once it plays), jump to 3 s before its end, to see
+    /// the end screen.
     /// With TJ_AUTONEXT=1 the first end screen's Next Episode is then pressed, once.
     private func debugAutoEnd() {
         let env = ProcessInfo.processInfo.environment
         guard let wait = env["TJ_AUTOEND"].flatMap(Double.init) else { return }
         Task {
             try? await Task.sleep(for: .seconds(wait))
-            guard player.duration > 10 else { return }
+            var tries = 0
+            while tries < 120, !(player.status == .playing && player.duration > 10) {
+                try? await Task.sleep(for: .seconds(0.5))
+                tries += 1
+            }
+            guard player.status == .playing, player.duration > 10 else { return }
             await player.seek(to: player.duration - 3)
             guard env["TJ_AUTONEXT"] != nil, !autoNextDone else { return }
-            var tries = 0
+            tries = 0
             while tries < 60, !(player.status == .ended && player.upNext != nil) {
                 try? await Task.sleep(for: .seconds(0.5))
                 tries += 1
