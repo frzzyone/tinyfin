@@ -53,9 +53,10 @@ struct TVTabsView: View {
             // Playback ended: positions on the server changed, so Home and the played item follow.
             guard now == .idle || now == .ended, was != .idle, lastPlayedID != nil else { return }
             playbackEnded += 1
-            Task { await home?.refreshProgress() }
             let played = lastPlayedID
             Task {
+                // As on the Mac: Home's rows first, which also gives the server time to record the stop.
+                await home?.refreshProgress()
                 if let played, let fresh = try? await model.client?.item(id: played) { changed = fresh }
             }
             TVTopShelfContentProvider.topShelfContentDidChange()
