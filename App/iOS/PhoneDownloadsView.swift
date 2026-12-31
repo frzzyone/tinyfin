@@ -147,6 +147,18 @@ struct PhoneDownloadsView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 44)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The car has its say with nothing downloaded too: pairing, and taking out of the car
+                // what was deleted here.
+                if model.car.state != .none {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Car").scaledFont(size: 13, weight: .semibold).foregroundStyle(BrowserStyle.muted)
+                            .accessibilityAddTraits(.isHeader)
+                        CarSection()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PhoneStyle.side)
+                    .padding(.bottom, 16)
+                }
                 }
             } else {
                 List {
