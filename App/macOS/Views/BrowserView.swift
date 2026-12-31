@@ -130,10 +130,14 @@ struct BrowserView: View {
             // Off Continue watching, and on to the next one, as after playing.
             Task { await home?.refreshProgress() }
         }
-        let loader = Loader { try await client.libraries() }
-        libraries = loader
-        // Last time's Home shows at once, before the server is asked anything.
+        // Last time's tabs and Home show at once, before the server is asked anything.
         let kept = model.homeLibrary
+        let loader = Loader<[BaseItem]> {
+            if let kept { return try await kept.libraries() }
+            return try await client.libraries()
+        }
+        if let saved = try? await kept?.saved.libraries() { loader.show(saved) }
+        libraries = loader
         let rowsModel = kept.map { HomeModel(service: $0, saved: $0.saved) } ?? HomeModel(service: client)
         home = rowsModel
         await rowsModel.showSaved()

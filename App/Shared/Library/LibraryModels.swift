@@ -21,13 +21,22 @@ func describe(_ error: Error) -> String {
 final class Loader<Value> {
     private(set) var state: LoadState<Value> = .loading
     @ObservationIgnored private let fetch: () async throws -> Value
+    @ObservationIgnored private var keepsShown = false
 
     init(_ fetch: @escaping () async throws -> Value) {
         self.fetch = fetch
     }
 
+    /// A value known before the first fetch (what was kept from last time): on screen at once, and the
+    /// next `load()` replaces it when the answer arrives, without going back to loading in between.
+    func show(_ value: Value) {
+        guard case .loading = state else { return }
+        state = .loaded(value)
+        keepsShown = true
+    }
+
     func load() async {
-        state = .loading
+        if keepsShown { keepsShown = false } else { state = .loading }
         do {
             state = .loaded(try await fetch())
         } catch is CancellationError {

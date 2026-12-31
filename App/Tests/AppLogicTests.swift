@@ -153,6 +153,38 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(loader.state.value, 42)
     }
 
+    func testALoaderShowsWhatIsKnownAlreadyUntilTheAnswerArrives() async {
+        let loader = Loader<Int> {
+            try await Task.sleep(for: .milliseconds(100))
+            return 42
+        }
+        loader.show(7)
+        XCTAssertEqual(loader.state.value, 7)
+        let loading = Task { await loader.load() }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(loader.state.value, 7, "still shown while the server is asked")
+        await loading.value
+        XCTAssertEqual(loader.state.value, 42)
+
+        // A reload after that goes through loading as usual (Retry shows it is trying).
+        let again = Task { await loader.load() }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(loader.state.value)
+        await again.value
+        XCTAssertEqual(loader.state.value, 42)
+
+        // Only before anything was loaded.
+        loader.show(9)
+        XCTAssertEqual(loader.state.value, 42)
+    }
+
+    func testALoaderThatFailsAfterShowingSaysSo() async {
+        let loader = Loader<Int> { throw JellyfinError.network("offline") }
+        loader.show(7)
+        await loader.load()
+        guard case .failed = loader.state else { return XCTFail("\(loader.state)") }
+    }
+
     func testGridPaging() async {
         let all = (0..<130).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
         let grid = LibraryGridModel(parentId: "lib") { query in

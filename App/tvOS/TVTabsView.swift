@@ -95,8 +95,15 @@ struct TVTabsView: View {
 
     private func loadLibraries() async {
         guard let client = model.client else { return }
+        let kept = model.homeLibrary
+        // Last time's tabs at once; the server's answer replaces them.
+        if libraries.isEmpty, let saved = try? await kept?.saved.libraries() { libraries = saved }
         do {
-            libraries = try await client.libraries()
+            if let kept {
+                libraries = try await kept.libraries()
+            } else {
+                libraries = try await client.libraries()
+            }
             librariesError = nil
         } catch {
             librariesError = describe(error)
