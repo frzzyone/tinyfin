@@ -15,8 +15,11 @@ final class NowPlayingPublisher {
     private weak var controller: PlaybackController?
     private var info: [String: Any] = [:]
     private var commandsInstalled = false
+    /// The poster being fetched: one still on its way for the last title must not land on the next.
+    private var artwork: Task<Void, Never>?
 
     func begin(controller: PlaybackController, item: BaseItem, artworkURL: URL?) {
+        artwork?.cancel()
         self.controller = controller
         info = [
             MPMediaItemPropertyTitle: item.displayName,
@@ -29,9 +32,9 @@ final class NowPlayingPublisher {
         installCommands()
         update()
         if let artworkURL {
-            Task {
+            artwork = Task {
                 guard let (data, _) = try? await URLSession.shared.data(from: artworkURL),
-                      let image = PlatformImage(data: data) else { return }
+                      let image = PlatformImage(data: data), !Task.isCancelled else { return }
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 update()
             }
@@ -42,13 +45,16 @@ final class NowPlayingPublisher {
         guard let controller, controller.item != nil else { return }
         info[MPMediaItemPropertyPlaybackDuration] = controller.duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = controller.position
-        info[MPNowPlayingInfoPropertyPlaybackRate] = controller.isPlaying ? 1.0 : 0.0
+        // The system moves its own progress bar at this rate between updates: at 1 while the film runs at 2
+        // it fell a minute behind every minute.
+        info[MPNowPlayingInfoPropertyPlaybackRate] = controller.isPlaying ? Double(controller.speed) : 0.0
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info
         center.playbackState = controller.isPlaying ? .playing : .paused
     }
 
     func end() {
+        artwork?.cancel()
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
         center.playbackState = .stopped

@@ -87,7 +87,7 @@ final class PlaybackController {
     var volume: Float = 1 { didSet { engine?.volume = volume } }
     var isMuted = false { didSet { engine?.isMuted = isMuted } }
     /// Playback speed; back to 1× for each new item.
-    var speed: Float = 1 { didSet { engine?.speed = speed } }
+    var speed: Float = 1 { didSet { engine?.speed = speed; nowPlaying.update() } }
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 2]
     /// Black bars encoded into the frames, once two looks at the picture agree; subtitles sit above them.
     private(set) var pictureBars: PictureBars?

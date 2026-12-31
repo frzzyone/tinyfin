@@ -1,4 +1,5 @@
 import JellyfinKit
+import MediaPlayer
 import PlayerCore
 import XCTest
 @testable import TinyJellyfin
@@ -1248,6 +1249,30 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertTrue(engine.seeks.isEmpty, "the end screen is up: no seek")
         XCTAssertEqual(service.recorded, before, "no progress and no new start after the stop")
         XCTAssertEqual(controller.status, .ended)
+    }
+
+    // MARK: Now Playing
+
+    /// What the Lock Screen, Control Centre and the Mac's Now Playing are told about how fast the clock runs.
+    private func nowPlayingRate() -> Double? {
+        MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double
+    }
+
+    func testNowPlayingRunsAtTheSpeedTheFilmDoes() async {
+        let (controller, _, engine) = await started()
+        engine.send(.state(.playing))
+        _ = await eventually { controller.isPlaying }
+        XCTAssertEqual(nowPlayingRate(), 1)
+        // At 1 while the film runs at 2, the Lock Screen's progress falls a minute behind every minute.
+        controller.speed = 2
+        XCTAssertEqual(nowPlayingRate(), 2, "told at once, not at the next pause")
+        controller.speed = 0.75
+        XCTAssertEqual(nowPlayingRate(), 0.75)
+        controller.pause()
+        engine.send(.state(.paused))
+        _ = await eventually { !controller.isPlaying }
+        XCTAssertEqual(nowPlayingRate(), 0, "paused stands still whatever the speed")
+        XCTAssertEqual(controller.speed, 0.75)
     }
 
     // MARK: A subtitle that cannot be loaded
