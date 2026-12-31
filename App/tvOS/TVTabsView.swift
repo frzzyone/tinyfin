@@ -80,6 +80,9 @@ struct TVTabsView: View {
                 if let episode = home.rows.first(where: { $0.id == "nextUp" })?.items.first, let id = episode.seriesId {
                     homePath.append(BaseItem(id: id, name: episode.seriesName, type: .series))
                 }
+            case let open? where open.hasPrefix("series:"):
+                // TJ_TV_OPEN=series:<id> opens that series' page whatever Next up holds.
+                homePath.append(BaseItem(id: String(open.dropFirst(7)), name: nil, type: .series))
             default: break
             }
             #endif
