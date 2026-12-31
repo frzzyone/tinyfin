@@ -22,7 +22,8 @@ struct BrowserChecks {
 
     private var state: String {
         "tab \(browser.tab), pages \(browser.pages.count), quick look \(browser.quickLook?.displayName ?? "-"), "
-            + "selection \(browser.selection.map { "\($0.row) \($0.index)" } ?? "-"), search '\(browser.searchText)', rows \(browser.pageRows.map(\.id))"
+            + "selection \(browser.selection.map { "\($0.row) \($0.index)" } ?? "-"), search '\(browser.searchText)', rows \(browser.pageRows.map(\.id)), "
+            + "windows \(NSApp.windows.filter(\.isVisible).map { "\(type(of: $0)) '\($0.title)'" })"
     }
 
     private func settle(_ seconds: Double = 0.6) async { try? await Task.sleep(for: .seconds(seconds)) }

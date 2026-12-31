@@ -73,6 +73,14 @@ struct PlayerWindowView: View {
         }
         .ignoresSafeArea()
         .background(WindowReader(window: $window))
+        // macOS puts the windows of an app that crashed or was force-quit back at its next launch: a player
+        // window with nothing in it, beside the browser. It is closed, and no longer kept for next time.
+        // (Playing sets the title before it opens this window, so an empty one was never asked for.)
+        .onChange(of: window) { _, window in
+            guard let window else { return }
+            window.isRestorable = false
+            if player.item == nil, player.status == .idle { window.close() }
+        }
         .onContinuousHover { _ in noteActivity() }
         .focusable()
         .focusEffectDisabled()
