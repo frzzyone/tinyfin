@@ -137,6 +137,16 @@ struct BrowserView: View {
         let rowsModel = kept.map { HomeModel(service: $0, saved: $0.saved) } ?? HomeModel(service: client)
         home = rowsModel
         await rowsModel.showSaved()
+        #if DEBUG
+        // TJ_SNAPSHOT_FIRST=<file.png>: the window's picture 1.5 s into the first look, before a slow server has answered.
+        if let file = ProcessInfo.processInfo.environment["TJ_SNAPSHOT_FIRST"] {
+            Task {
+                if let window = search.field?.window { BrowserChecks.pretendInFront(window) }
+                try? await Task.sleep(for: .seconds(1.5))
+                WindowSnapshot.write(search.field?.window, to: file)
+            }
+        }
+        #endif
         async let libs: Void = loader.load()
         async let rows: Void = rowsModel.load()
         async let queue: Void = actions.refresh()
