@@ -28,10 +28,15 @@ final class SeriesModel {
     /// `load` has finished, one way or the other: what Resume and Mark as Watched say is settled.
     private(set) var loaded = false
     @ObservationIgnored private let service: LibraryService
+    /// The phone's saved answers (iPhone), served without asking the server. nil on the Mac and Apple TV.
+    @ObservationIgnored private let saved: LibraryService?
+    /// Where the page opens has been decided, by the saved copy or by the server: it is not moved again.
+    @ObservationIgnored private var openingDecided = false
 
-    init(series: BaseItem, service: LibraryService) {
+    init(series: BaseItem, service: LibraryService, saved: LibraryService? = nil) {
         self.series = series
         self.service = service
+        self.saved = saved
         watched = series.userData?.played == true
     }
 
@@ -46,20 +51,50 @@ final class SeriesModel {
         seasons.filter { $0.indexNumber != 0 } + seasons.filter { $0.indexNumber == 0 }
     }
 
+    /// What the phone saved of this series last time, on screen before the server has answered: its seasons
+    /// and the episodes of the season it would open on. All of it or nothing. `loaded` stays false, so
+    /// Resume and Mark as Watched wait for `load`: the next episode may have moved on since.
+    func showSaved(seasonId: String? = nil) async {
+        guard let saved, !loaded, seasons.isEmpty else { return }
+        guard let list = try? await saved.seasons(seriesId: series.id), !list.isEmpty else { return }
+        let ordered = Self.ordered(list)
+        let next = (try? await saved.nextUp(limit: 1, seriesId: series.id))?.first
+        guard let start = ordered.first(where: { $0.id == seasonId }) ?? ordered.first(where: { $0.id == next?.seasonId }) ?? ordered.first,
+              let shown = try? await saved.episodes(seriesId: series.id, seasonId: start.id) else { return }
+        // The server answered meanwhile: its answer stands.
+        guard !loaded, seasons.isEmpty else { return }
+        seasons = ordered
+        readWatched()
+        season = start
+        episodes = shown
+        nextUp = next ?? firstUnplayed
+        decideOpening()
+    }
+
+    /// Where the page opens instead of its top, decided once: by the saved copy when there is one.
+    private func decideOpening() {
+        guard !openingDecided else { return }
+        openingDecided = true
+        if let target = scrollTarget, let index = episodes.firstIndex(where: { $0.id == target }), index > 2 { opensAt = target }
+    }
+
     /// Opens on `seasonId`, else on the season of the next episode. Not knowing the next episode (offline, say) still
     /// shows the seasons.
     func load(seasonId: String? = nil) async {
+        // The season the saved copy showed: one picked since, while the server was asked, stays picked.
+        let shownBefore = season?.id
         do {
             async let next = try? service.nextUp(limit: 1, seriesId: series.id)
             seasons = Self.ordered(try await service.seasons(seriesId: series.id))
             readWatched()
             nextUp = await next?.first
             error = nil
-            if let start = seasons.first(where: { $0.id == seasonId }) ?? seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
+            let picked = season?.id != shownBefore ? seasons.first(where: { $0.id == season?.id }) : nil
+            if let start = picked ?? seasons.first(where: { $0.id == seasonId }) ?? seasons.first(where: { $0.id == nextUp?.seasonId }) ?? seasons.first {
                 await select(start)
             }
             if nextUp == nil { nextUp = firstUnplayed }
-            if let target = scrollTarget, let index = episodes.firstIndex(where: { $0.id == target }), index > 2 { opensAt = target }
+            decideOpening()
         } catch {
             self.error = describe(error)
         }

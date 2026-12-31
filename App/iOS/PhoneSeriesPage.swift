@@ -60,8 +60,13 @@ struct PhoneSeriesPage: View {
         .refreshable { await show?.refresh() }
         .task {
             guard show == nil, let library = model.library else { return }
-            let show = SeriesModel(series: series, service: library)
+            let saved = (library as? CachedLibrary)?.saved
+            let show = SeriesModel(series: series, service: library, saved: saved)
             self.show = show
+            // What the phone saved last time, at once: the series' own details first (arriving after the
+            // episodes they would push them down), then its seasons and episodes.
+            if let saved, let kept = try? await saved.item(id: series.id) { details = kept }
+            await show.showSaved(seasonId: seasonId)
             async let loading: Void = show.load(seasonId: seasonId)
             // As soon as it is here: arriving after the episodes it would push them down.
             details = await (try? library.item(id: series.id)) ?? details

@@ -237,4 +237,126 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"], "a title that isn't on this page changes nothing")
         XCTAssertEqual(service.asked.count, asked, "and the server is not asked")
     }
+
+    // MARK: What the phone saved shows first
+
+    /// A saved copy of the series: two seasons, the next episode `e3` in the second.
+    private func savedCopy() -> FakeLibraryService {
+        let saved = FakeLibraryService()
+        saved.seasonList = [item("s1", type: .season), item("s2", type: .season)]
+        saved.episodesBySeason = ["s1": [item("e1", type: .episode), item("e2", type: .episode)],
+                                  "s2": [item("e3", type: .episode)]]
+        var next = item("e3", type: .episode)
+        next.seasonId = "s2"
+        saved.nextUpBySeries["show"] = [next]
+        return saved
+    }
+
+    func testTheSavedSeasonsAndEpisodesShowBeforeTheServerAnswers() async {
+        let saved = savedCopy()
+        // Since then the server has a fourth episode, and it is the next one.
+        service.episodesBySeason["s2"] = [item("e3", type: .episode), item("e4", type: .episode)]
+        var next = item("e4", type: .episode)
+        next.seasonId = "s2"
+        service.nextUpBySeries["show"] = [next]
+        let model = SeriesModel(series: item("show", type: .series), service: service, saved: saved)
+
+        await model.showSaved()
+        XCTAssertEqual(model.seasons.map(\.id), ["s1", "s2"])
+        XCTAssertEqual(model.season?.id, "s2", "the season of the saved next episode")
+        XCTAssertEqual(model.episodes.map(\.id), ["e3"])
+        XCTAssertFalse(model.loaded, "Resume and Mark as Watched wait for the server")
+        XCTAssertTrue(service.asked.isEmpty, "the server is not asked by this")
+
+        await model.load()
+        XCTAssertEqual(model.episodes.map(\.id), ["e3", "e4"])
+        XCTAssertEqual(model.nextUp?.id, "e4")
+        XCTAssertTrue(model.loaded)
+    }
+
+    func testTheSavedCopyOpensOnTheSeasonAskedFor() async {
+        let model = SeriesModel(series: item("show", type: .series), service: service, saved: savedCopy())
+        await model.showSaved(seasonId: "s1")
+        XCTAssertEqual(model.season?.id, "s1")
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"])
+    }
+
+    func testNothingSavedShowsNothing() async {
+        // No saved copy at all (the Mac and the Apple TV).
+        let none = SeriesModel(series: item("show", type: .series), service: service)
+        await none.showSaved()
+        XCTAssertTrue(none.seasons.isEmpty)
+
+        // A series never opened on this phone: its seasons are not saved.
+        let saved = savedCopy()
+        saved.errors = ["seasons"]
+        let unseen = SeriesModel(series: item("show", type: .series), service: service, saved: saved)
+        await unseen.showSaved()
+        XCTAssertTrue(unseen.seasons.isEmpty)
+        XCTAssertNil(unseen.season)
+        XCTAssertNil(unseen.error, "not an error: the server is asked next")
+
+        // Seasons saved but not that season's episodes: nothing half shown.
+        let half = savedCopy()
+        half.errors = ["episodes"]
+        let partly = SeriesModel(series: item("show", type: .series), service: service, saved: half)
+        await partly.showSaved()
+        XCTAssertTrue(partly.seasons.isEmpty)
+        XCTAssertNil(partly.season)
+    }
+
+    func testTheSavedCopyDoesNotReplaceWhatTheServerSaid() async {
+        let saved = savedCopy()
+        saved.episodesBySeason["s1"] = [item("old", type: .episode)]
+        let model = SeriesModel(series: item("show", type: .series), service: service, saved: saved)
+        await model.load()
+        await model.showSaved()
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"], "the server's, not the saved copy's")
+    }
+
+    func testASeasonPickedWhileTheServerIsAskedStaysPicked() async {
+        var next = item("e3", type: .episode)
+        next.seasonId = "s2"
+        service.nextUpBySeries["show"] = [next]
+        service.delay = { $0 == "seasons" ? .milliseconds(200) : .zero }
+        let model = SeriesModel(series: item("show", type: .series), service: service, saved: savedCopy())
+        await model.showSaved()
+        XCTAssertEqual(model.season?.id, "s2")
+
+        async let loading: Void = model.load()
+        try? await Task.sleep(for: .milliseconds(50))
+        await model.select(model.seasons[0])               // the user picks Season 1 from the saved list
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"])
+        await loading
+        XCTAssertEqual(model.season?.id, "s1", "the pick is not undone when the server's answer lands")
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"])
+        XCTAssertEqual(model.nextUp?.id, "e3", "Resume is still the next episode")
+    }
+
+    func testThePageOpensWhereTheSavedCopySaysAndDoesNotMoveAgain() async {
+        let episodes = (1...8).map { number in item("n\(number)", type: .episode) }
+        func copy(next index: Int) -> FakeLibraryService {
+            let copy = FakeLibraryService()
+            copy.seasonList = [item("s1", type: .season)]
+            copy.episodesBySeason["s1"] = episodes
+            var next = episodes[index]
+            next.seasonId = "s1"
+            copy.nextUpBySeries["show"] = [next]
+            return copy
+        }
+        // Saved: the fifth episode is next. The server: the seventh by now.
+        var model = SeriesModel(series: item("show", type: .series), service: copy(next: 6), saved: copy(next: 4))
+        await model.showSaved()
+        XCTAssertEqual(model.opensAt, "n5", "the page opens at the saved next episode at once")
+        await model.load()
+        XCTAssertEqual(model.opensAt, "n5", "and does not scroll again under the user")
+        XCTAssertEqual(model.nextUp?.id, "n7", "though Resume is the server's")
+
+        // Saved: the second is next, so the page opens at its top; it stays there.
+        model = SeriesModel(series: item("show", type: .series), service: copy(next: 6), saved: copy(next: 1))
+        await model.showSaved()
+        XCTAssertNil(model.opensAt)
+        await model.load()
+        XCTAssertNil(model.opensAt, "a page already on screen at its top is not scrolled")
+    }
 }
