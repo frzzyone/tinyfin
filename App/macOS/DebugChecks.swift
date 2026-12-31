@@ -85,6 +85,14 @@ struct DebugChecks {
             let landed = await waitUntil(15) { player.position >= skip.target - 1 && player.skip == nil && player.status == .playing }
             check("click on \(skip.label) lands at its end", landed,
                   String(format: "at %.0f s, the end is %.0f s, status \(player.status)", player.position, skip.target))
+            // And Return does the same, from inside it again.
+            await player.seek(to: skip.start + 2)
+            if await waitUntil(5, { player.skip != nil }) {
+                key(window, "\r", code: 36)
+                let again = await waitUntil(15) { player.position >= skip.target - 1 && player.skip == nil && player.status == .playing }
+                check("Return on \(skip.label) lands at its end", again,
+                      String(format: "at %.0f s, status \(player.status)", player.position))
+            }
         }
 
         // S: each text subtitle, then off.

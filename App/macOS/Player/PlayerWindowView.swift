@@ -214,6 +214,8 @@ struct PlayerWindowView: View {
     private func handle(_ key: KeyEquivalent) {
         noteActivity()
         switch key {
+        // Inside an intro, a recap or the credits Return skips it, as Select does on the Apple TV; Space still pauses.
+        case .return where player.skip != nil: player.skipSegment()
         case .space, .return: player.togglePlayPause()
         case .leftArrow: player.skip(by: -10)
         case .rightArrow: player.skip(by: 30)
