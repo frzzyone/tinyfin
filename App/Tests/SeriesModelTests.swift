@@ -199,4 +199,42 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertEqual(model.nextUp?.id, "e1", "all watched: from the start again")
         XCTAssertNil(model.nextUp?.resumePositionSeconds)
     }
+
+    func testMarkingASeriesShowsAtOnce() async {
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        service.delay = { $0 == "markPlayed" ? .milliseconds(150) : .zero }
+        async let marking: Void = model.mark(true)
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(model.watched, "before the server has answered")
+        await marking
+        XCTAssertTrue(model.watched)
+        XCTAssertNil(model.markError)
+    }
+
+    func testARefusedSeriesMarkGoesBack() async {
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        service.errors = ["markPlayed"]
+        await model.mark(true)
+        XCTAssertFalse(model.watched)
+        XCTAssertEqual(model.markError, "The server could not be reached. markPlayed failed")
+    }
+
+    func testAMarkedEpisodeShowsInTheListAtOnce() async {
+        var second = item("e2", type: .episode)
+        second.seasonId = "s1"
+        service.nextUpBySeries["show"] = [second]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        let asked = service.asked.count
+        var watched = second
+        watched.userData = UserItemData(played: true)
+        model.update(watched)
+        XCTAssertEqual(model.episodes.map { $0.userData?.played }, [nil, true])
+        XCTAssertEqual(model.nextUp?.userData?.played, true, "the same episode where Resume points")
+        model.update(item("elsewhere"))
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2"], "a title that isn't on this page changes nothing")
+        XCTAssertEqual(service.asked.count, asked, "and the server is not asked")
+    }
 }

@@ -14,10 +14,14 @@ final class TitleActions {
     var error: String?
     // Set by `BrowserView`.
     @ObservationIgnored var client: JellyfinClient?
+    @ObservationIgnored let marker = Marker()
     @ObservationIgnored var play: (BaseItem, _ resume: Bool) -> Void = { _, _ in }
     /// A series opens its page, anything else plays.
     @ObservationIgnored var open: (BaseItem) -> Void = { _ in }
     @ObservationIgnored var updated: (BaseItem) -> Void = { _ in }
+    /// After a mark: Home's Continue watching and Next up follow. The title itself is already on
+    /// screen through `marker.show`.
+    @ObservationIgnored var progressChanged: () -> Void = {}
     /// The action asked for last. Each waits for the one before: none is dropped, and two don't
     /// write the phone's queue at once.
     @ObservationIgnored private var last: Task<Void, Never>?
@@ -27,12 +31,13 @@ final class TitleActions {
     }
 
     func mark(_ item: BaseItem, played: Bool) async {
-        await run { client in
-            var item = item
-            item.userData = try await client.markPlayed(item.id, played: played)
-            if !played { item.userData?.playbackPositionTicks = 0 }
-            self.updated(item)
-            if played { await self.unqueueWatched(item) }
+        guard let client else { return }
+        do {
+            let marked = try await marker.mark(item, played: played) { try await client.markPlayed($0, played: $1) }
+            progressChanged()
+            if played { await run { _ in await self.unqueueWatched(marked) } }
+        } catch {
+            self.error = describe(error)
         }
     }
 

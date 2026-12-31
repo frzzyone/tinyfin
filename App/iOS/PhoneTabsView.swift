@@ -87,6 +87,11 @@ struct PhoneTabsView: View {
         actions.client = { [model] in model.client }
         actions.play = play
         actions.open = open
+        actions.marker.show = { item in update(item) }
+        actions.progressChanged = {
+            browser.markSettled()
+            Task { await home?.refreshProgress() }
+        }
         actions.updated = { item in
             update(item)
             // Off Continue watching, and on to the next one, as after playing.

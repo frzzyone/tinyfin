@@ -77,7 +77,8 @@ struct PhoneSeriesPage: View {
             guard now == .idle || now == .ended, was != .idle else { return }
             Task { await show?.refresh() }
         }
-        .onChange(of: browser.lastUpdate) { _, _ in Task { await show?.refresh() } }
+        .onChange(of: browser.lastUpdate) { _, item in if let item { show?.update(item) } }
+        .onChange(of: browser.marksSettled) { _, _ in Task { await show?.refresh() } }
     }
 
     private var header: some View {

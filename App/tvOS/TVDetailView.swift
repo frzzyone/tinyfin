@@ -121,15 +121,18 @@ struct TVDetailView: View {
         guard let client = model.client else { return }
         marking = true
         defer { marking = false }
+        let before = shown
+        details = Marker.marked(before, played: played)
         do {
-            let data = try await client.markPlayed(shown.id, played: played)
-            var updated = shown
+            let data = try await client.markPlayed(before.id, played: played)
+            var updated = before
             updated.userData = data
             if !played { updated.userData?.playbackPositionTicks = 0 }
             details = updated
             markError = nil
             await series?.refresh()
         } catch {
+            details = before
             markError = describe(error)
         }
     }

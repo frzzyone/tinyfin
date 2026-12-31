@@ -240,7 +240,7 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
         if let seriesId { return nextUpBySeries[seriesId] ?? [] }
         return Array(nextUpItems.prefix(limit))
     }
-    func latest(limit: Int) async throws -> [BaseItem] { try check("latest"); return Array(latestItems.prefix(limit)) }
+    func latest(limit: Int) async throws -> [BaseItem] { await wait("latest"); try check("latest"); return Array(latestItems.prefix(limit)) }
     func items(_ query: ItemQuery) async throws -> ItemsResult {
         try check("items")
         lock.withLock { queries.append(query) }
@@ -248,16 +248,24 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
         let page = Array(all.dropFirst(query.startIndex).prefix(query.limit))
         return ItemsResult(items: page, totalRecordCount: all.count, startIndex: query.startIndex)
     }
-    func similar(to itemId: String, limit: Int) async throws -> [BaseItem] { similarItems }
-    func genres(libraryId: String?) async throws -> [NameGuidPair] { genreList }
+    func similar(to itemId: String, limit: Int) async throws -> [BaseItem] { try check("similar"); return similarItems }
+    func genres(libraryId: String?) async throws -> [NameGuidPair] { try check("genres"); return genreList }
     func seasons(seriesId: String) async throws -> [BaseItem] { await wait("seasons"); try check("seasons"); return seasonList }
-    func episodes(seriesId: String, seasonId: String) async throws -> [BaseItem] { await wait("episodes:\(seasonId)"); return episodesBySeason[seasonId] ?? [] }
+    func episodes(seriesId: String, seasonId: String) async throws -> [BaseItem] { await wait("episodes:\(seasonId)"); try check("episodes"); return episodesBySeason[seasonId] ?? [] }
     func item(id: String) async throws -> BaseItem { BaseItem(id: id) }
-    func markPlayed(_ itemId: String, played: Bool) async throws -> UserItemData { UserItemData(played: played) }
+    func markPlayed(_ itemId: String, played: Bool) async throws -> UserItemData {
+        await wait("markPlayed")
+        try check("markPlayed")
+        return UserItemData(played: played)
+    }
     func primaryImageURL(for item: BaseItem, maxHeight: Int) -> URL? { nil }
     func backdropImageURL(for item: BaseItem, maxWidth: Int) -> URL? { nil }
 
+    /// Every call that reached the server, by name, in order.
+    private(set) var asked: [String] = []
+
     private func check(_ name: String) throws {
+        lock.withLock { asked.append(name) }
         if errors.contains(name) { throw failure(name) }
     }
 }

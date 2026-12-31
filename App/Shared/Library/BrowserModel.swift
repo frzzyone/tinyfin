@@ -128,6 +128,9 @@ final class BrowserModel {
     @ObservationIgnored private var restoring: BrowserSelection?
     /// The last title marked watched or unwatched, for the pages that show it.
     private(set) var lastUpdate: BaseItem?
+    /// Goes up when the server has answered a mark: a page that shows more than the title itself (a
+    /// series' seasons, its next episode) asks again then, not at the press.
+    private(set) var marksSettled = 0
     /// Results show on the tab itself: a page above it would hide them.
     var searchText = "" {
         didSet {
@@ -304,4 +307,6 @@ final class BrowserModel {
         if quickLook?.id == item.id { quickLook = item }
         if let index = quickLookRow.firstIndex(where: { $0.id == item.id }) { quickLookRow[index] = item }
     }
+
+    func markSettled() { marksSettled += 1 }
 }

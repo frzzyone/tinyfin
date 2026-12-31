@@ -74,7 +74,8 @@ struct SeriesPage: View {
             guard now == .idle || now == .ended, was != .idle else { return }
             refresh()
         }
-        .onChange(of: browser.lastUpdate) { _, _ in refresh() }
+        .onChange(of: browser.lastUpdate) { _, item in if let item { show?.update(item) } }
+        .onChange(of: browser.marksSettled) { _, _ in refresh() }
         .onChange(of: browser.quickLook == nil) { _, closed in if closed { sendReload += 1 } }
         .onDisappear { browser.clearRows(owner: rowsOwner) }
     }

@@ -13,10 +13,14 @@ final class PhoneActions {
     /// A season asked for of the series page already showing ("Season 2" in an episode's sheet).
     var season: SeasonRequest?
     @ObservationIgnored var client: () -> JellyfinClient? = { nil }
+    @ObservationIgnored let marker = Marker()
     @ObservationIgnored var play: (BaseItem, _ resume: Bool) -> Void = { _, _ in }
     /// A page on the tab showing, over which a sheet closes.
     @ObservationIgnored var open: (BrowserPage) -> Void = { _ in }
     @ObservationIgnored var updated: (BaseItem) -> Void = { _ in }
+    /// After a mark: Home's Continue watching and Next up follow. The title itself is already on
+    /// screen through `marker.show`.
+    @ObservationIgnored var progressChanged: () -> Void = {}
 
     struct SeasonRequest: Equatable {
         let id = UUID()   // the same season asked for twice is two requests
@@ -27,10 +31,8 @@ final class PhoneActions {
     func mark(_ item: BaseItem, played: Bool) async {
         guard let client = client() else { return }
         do {
-            var item = item
-            item.userData = try await client.markPlayed(item.id, played: played)
-            if !played { item.userData?.playbackPositionTicks = 0 }
-            updated(item)
+            _ = try await marker.mark(item, played: played) { try await client.markPlayed($0, played: $1) }
+            progressChanged()
         } catch {
             self.error = describe(error)
         }

@@ -106,13 +106,22 @@ final class SeriesModel {
         watched = counted.allSatisfy { $0.userData?.played == true }
     }
 
+    /// A title marked just now, as the screen shows it before the server has answered: its row, and
+    /// Resume when it is the next episode. The server is not asked.
+    func update(_ item: BaseItem) {
+        if let index = episodes.firstIndex(where: { $0.id == item.id }) { episodes[index] = item }
+        if nextUp?.id == item.id { nextUp = item }
+    }
+
     func mark(_ played: Bool) async {
+        let was = watched
+        watched = played
         do {
             _ = try await service.markPlayed(series.id, played: played)
-            watched = played
             markError = nil
             await refresh()
         } catch {
+            watched = was
             markError = describe(error)
         }
     }

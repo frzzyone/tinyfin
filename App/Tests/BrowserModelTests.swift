@@ -328,4 +328,14 @@ final class BrowserModelTests: XCTestCase {
         XCTAssertEqual(query.startIndex, 60)
         XCTAssertNil(query.parentId)
     }
+
+    func testASettledMarkIsCountedApartFromTheTitleShown() {
+        let browser = BrowserModel()
+        browser.update(item("film"))
+        XCTAssertEqual(browser.lastUpdate?.id, "film")
+        XCTAssertEqual(browser.marksSettled, 0, "showing a title at the press is not the server's answer")
+        browser.markSettled()
+        browser.markSettled()
+        XCTAssertEqual(browser.marksSettled, 2)
+    }
 }
