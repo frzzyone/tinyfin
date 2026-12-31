@@ -66,6 +66,26 @@ final class SubtitleRenderTests: XCTestCase {
         XCTAssertEqual(Double(xs.min() ?? -1), 200, accuracy: 2, "only raised")
     }
 
+    /// Two pieces in one event (two speakers, or a sign and a line): each is where the disc put it, whichever comes
+    /// first. Canvas rows 20–40 and 120–140 are view rows 100–139 and 300–339. The second one was drawn below
+    /// the first by the first one's height and 8 points more.
+    func testTwoPiecesOfOneEventAreEachWhereTheDiscPutThem() {
+        for (first, second) in [(120, 20), (20, 120)] {
+            let ys = Set(pictureSubtitlePixels(bars: nil, y: first, alsoAt: second).ys)
+            XCTAssertEqual(Double(ys.min() ?? -1), 100, accuracy: 2, "\(first) then \(second)")
+            XCTAssertEqual(Double(ys.max() ?? -1), 339, accuracy: 2, "\(first) then \(second)")
+            XCTAssertEqual(Double(ys.count), 80, accuracy: 4, "two boxes of 40 rows, nothing else: \(first) then \(second)")
+        }
+    }
+
+    /// Two lines at the bottom as two pieces (canvas rows 125–145 and 150–170), inside a bottom bar: both rise by
+    /// the same 40.4 rows and keep their distance. View rows 60 + 2 × 84.6 to 60 + 2 × 129.6.
+    func testTwoPiecesAtTheBottomRiseTogether() {
+        let ys = Set(pictureSubtitlePixels(bars: PictureBars(top: 0.25, bottom: 0.25), y: 150, alsoAt: 125).ys)
+        XCTAssertEqual(Double(ys.max() ?? -1), 318, accuracy: 2)
+        XCTAssertEqual(Double(ys.min() ?? -1), 229, accuracy: 2)
+    }
+
     /// The iPhone filling a 2:1 screen with 16:9 video crops the frame's bottom 20 of 360 rows. A
     /// box on the canvas's bottom edge (rows 160–180) rises to end 3% of the frame above the
     /// screen's edge: canvas row 164.6, screen row 309.
@@ -78,12 +98,13 @@ final class SubtitleRenderTests: XCTestCase {
 
     /// White pixels of a 40×20 PGS box at (100,`y`) on a 320×180 canvas, drawn on a view (4:3
     /// unless given) showing 16:9 video.
-    private func pictureSubtitlePixels(bars: PictureBars?, y: Int = 120, fill: Bool = false,
+    private func pictureSubtitlePixels(bars: PictureBars?, y: Int = 120, alsoAt: Int? = nil, fill: Bool = false,
                                        view: CGSize = CGSize(width: 640, height: 480)) -> (xs: [Int], ys: [Int]) {
         let white: UInt32 = 0xFFFF_FFFF
-        let piece = SubtitleBitmap.Piece(x: 100, y: y, width: 40, height: 20,
-                                         indices: [UInt8](repeating: 1, count: 800), palette: [0, white])
-        let bitmap = SubtitleBitmap(start: 0, end: 5, canvasWidth: 320, canvasHeight: 180, pieces: [piece])
+        let pieces = ([y] + (alsoAt.map { [$0] } ?? [])).map {
+            SubtitleBitmap.Piece(x: 100, y: $0, width: 40, height: 20, indices: [UInt8](repeating: 1, count: 800), palette: [0, white])
+        }
+        let bitmap = SubtitleBitmap(start: 0, end: 5, canvasWidth: 320, canvasHeight: 180, pieces: pieces)
         let renderer = ImageRenderer(content: SubtitleOverlay(text: nil, bitmap: bitmap, videoSize: CGSize(width: 1920, height: 1080),
                                                               bars: bars, fill: fill)
             .frame(width: view.width, height: view.height).background(Color.black))

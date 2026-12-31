@@ -53,13 +53,16 @@ private struct PictureSubtitle: View, Equatable {
     var body: some View {
         let sx = frame.width / CGFloat(max(1, bitmap.canvasWidth))
         let sy = frame.height / CGFloat(max(1, bitmap.canvasHeight))
-        ForEach(Array(bitmap.pieces.enumerated()), id: \.offset) { _, piece in
-            if let image = Self.image(piece) {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: CGFloat(piece.width) * sx, height: CGFloat(piece.height) * sy)
-                    .offset(x: frame.minX + CGFloat(piece.x) * sx, y: frame.minY + (CGFloat(piece.y) - lift) * sy)
+        // One origin for every piece: as bare siblings they were stacked, each one below the last.
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(bitmap.pieces.enumerated()), id: \.offset) { _, piece in
+                if let image = Self.image(piece) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: CGFloat(piece.width) * sx, height: CGFloat(piece.height) * sy)
+                        .offset(x: frame.minX + CGFloat(piece.x) * sx, y: frame.minY + (CGFloat(piece.y) - lift) * sy)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
