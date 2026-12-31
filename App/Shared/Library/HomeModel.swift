@@ -334,7 +334,9 @@ final class HomeModel {
             return (try await ask.items(query).items, "From the \(decade)s")
         case Self.genreID:
             let genres = try await ask.genres(libraryId: nil)
-            guard let genre = genres.first else { return ([], nil) }
+            // The genre showing stays (a chip tapped while this was out, or a reload), while the server
+            // still lists it; otherwise the first.
+            guard let genre = genres.first(where: { $0.id == genreShown }) ?? genres.first else { return ([], nil) }
             replaceGenres(genres, selected: genre.id)
             return (try await genreItems(genre.id, ask: ask), nil)
         default:

@@ -298,7 +298,7 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
         return ItemsResult(items: page, totalRecordCount: all.count, startIndex: query.startIndex)
     }
     func similar(to itemId: String, limit: Int) async throws -> [BaseItem] { try check("similar"); return similarItems }
-    func genres(libraryId: String?) async throws -> [NameGuidPair] { try check("genres"); return genreList }
+    func genres(libraryId: String?) async throws -> [NameGuidPair] { await wait("genres"); try check("genres"); return genreList }
     func seasons(seriesId: String) async throws -> [BaseItem] { await wait("seasons"); try check("seasons"); return seasonList }
     func episodes(seriesId: String, seasonId: String) async throws -> [BaseItem] { await wait("episodes:\(seasonId)"); try check("episodes"); return episodesBySeason[seasonId] ?? [] }
     func item(id: String) async throws -> BaseItem { BaseItem(id: id) }

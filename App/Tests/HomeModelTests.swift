@@ -514,10 +514,11 @@ final class HomeModelTests: XCTestCase {
         XCTAssertEqual(rowIDs(model, "shortTonight"), ["new-short"], "kept for the first load only")
     }
 
-    func testTheGenreRowFollowsTheServerWhenItsFirstGenreChanged() async {
+    func testTheGenreRowFollowsTheServerWhenItsGenreIsGone() async {
         let saved = FakeLibraryService()
         shuffled("old", into: saved)
-        service.genreList = [NameGuidPair(id: "g2", name: "Western"), NameGuidPair(id: "g1", name: "Drama")]
+        // The server no longer lists the saved row's genre (while it does, the row keeps it: see below).
+        service.genreList = [NameGuidPair(id: "g2", name: "Western")]
         service.onItems = { query in query.genreIds == ["g2"] ? [item("new-western")] : [] }
         let now = shuffleDay
         let model = HomeModel(service: service, saved: saved, now: { now })
@@ -536,5 +537,56 @@ final class HomeModelTests: XCTestCase {
         await other.load()
         XCTAssertEqual(other.rows.first { $0.id == "genre" }?.items.map(\.id), [])
         XCTAssertNotNil(other.rows.first { $0.id == "genre" }?.error)
+    }
+
+    // MARK: The genre the user picked stays
+
+    private func genres(into service: FakeLibraryService, prefix: String) {
+        service.genreList = [NameGuidPair(id: "g1", name: "Drama"), NameGuidPair(id: "g2", name: "Western")]
+        service.onItems = { query in
+            if query.genreIds == ["g1"] { return [item("\(prefix)-drama")] }
+            if query.genreIds == ["g2"] { return [item("\(prefix)-western")] }
+            return []
+        }
+    }
+
+    func testAGenreTappedWhileTheFirstLoadIsOutIsNotUndone() async {
+        let saved = FakeLibraryService()
+        genres(into: saved, prefix: "old")
+        genres(into: service, prefix: "new")
+        service.delay = { $0 == "genres" ? .milliseconds(200) : .zero }
+        let now = today
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"], "the saved row is there to tap at once")
+
+        async let loading: Void = model.load()
+        try? await Task.sleep(for: .milliseconds(50))
+        await model.selectGenre("g2")                     // the user taps Western while the server is still asked
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-western"])
+        await loading
+        let row = model.rows.first { $0.id == "genre" }
+        XCTAssertEqual(row?.genreId, "g2", "the tap is not undone when the load's answer lands")
+        XCTAssertEqual(row?.title, "Tonight, a western")
+        XCTAssertEqual(row?.items.map(\.id), ["new-western"])
+    }
+
+    func testAReloadKeepsTheGenreTheUserPicked() async {
+        genres(into: service, prefix: "new")
+        let model = makeModel()
+        await model.load()
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.genreId, "g1", "the first genre to begin with")
+        await model.selectGenre("g2")
+        await model.load()                                 // pull to refresh
+        let row = model.rows.first { $0.id == "genre" }
+        XCTAssertEqual(row?.genreId, "g2")
+        XCTAssertEqual(row?.title, "Tonight, a western")
+        XCTAssertEqual(row?.items.map(\.id), ["new-western"])
+
+        // A genre the server no longer lists gives way to the first one.
+        service.genreList = [NameGuidPair(id: "g1", name: "Drama")]
+        await model.load()
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.genreId, "g1")
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-drama"])
     }
 }
