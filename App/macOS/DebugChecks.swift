@@ -76,6 +76,17 @@ struct DebugChecks {
             await wait(1)
         }
 
+        // Inside an intro the server knows about: the Skip button, bottom right, lands at its end.
+        _ = await waitUntil(3) { player.skip != nil }
+        if let skip = player.skip {
+            if let file = ProcessInfo.processInfo.environment["TJ_SNAPSHOT"] { WindowSnapshot.write(window, to: file) }
+            let rect = window.contentLayoutRect
+            await click(window, point: NSPoint(x: rect.maxX - 24 - 50, y: rect.minY + 110 + 18))
+            let landed = await waitUntil(15) { player.position >= skip.target - 1 && player.skip == nil && player.status == .playing }
+            check("click on \(skip.label) lands at its end", landed,
+                  String(format: "at %.0f s, the end is %.0f s, status \(player.status)", player.position, skip.target))
+        }
+
         // S: each text subtitle, then off.
         let text = player.subtitleOptions.filter { !$0.isImage }.map(\.id)
         if text.isEmpty {
@@ -124,7 +135,10 @@ struct DebugChecks {
     /// Press and release 80 ms apart, the clicks of a double-click 150 ms apart, as a hand would.
     private func click(_ window: NSWindow, count: Int = 1, at x: Double = 0.5) async {
         let rect = window.contentLayoutRect
-        let point = NSPoint(x: rect.minX + rect.width * x, y: rect.midY)
+        await click(window, count: count, point: NSPoint(x: rect.minX + rect.width * x, y: rect.midY))
+    }
+
+    private func click(_ window: NSWindow, count: Int = 1, point: NSPoint) async {
         for n in 1...count {
             if n > 1 { await wait(0.15) }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
