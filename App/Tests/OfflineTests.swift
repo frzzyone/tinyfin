@@ -121,6 +121,17 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(found.totalRecordCount, 2)
     }
 
+    func testTheLibrariesSavedLastTimeAreReadOnTheSpot() async throws {
+        XCTAssertEqual(makeLibrary().savedLibraries.map(\.id), [], "a first launch has none")
+        service.libraryList = [item("films", type: .collectionFolder), item("shows", type: .collectionFolder)]
+        _ = try await makeLibrary().libraries()
+        // The next launch: the tab bar has its library tabs before the server is asked anything.
+        service.errors = ["libraries"]
+        XCTAssertEqual(makeLibrary().savedLibraries.map(\.id), ["films", "shows"])
+        CachedLibrary.clear(root: root)
+        XCTAssertEqual(makeLibrary().savedLibraries.map(\.id), [], "signed out: gone with the saved pages")
+    }
+
     func testSignOutDeletesTheSavedPages() async throws {
         service.libraryList = [item("films", type: .collectionFolder)]
         _ = try await makeLibrary().libraries()

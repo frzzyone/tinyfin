@@ -112,7 +112,7 @@ struct PhoneRootView: View {
         case .signIn(let server, let username, let error):
             SignInView(server: server, username: username, error: error)
         case .signedIn(let session):
-            PhoneTabsView(session: session)
+            PhoneTabsView(session: session, savedLibraries: (model.library as? CachedLibrary)?.savedLibraries ?? [])
         }
     }
 }

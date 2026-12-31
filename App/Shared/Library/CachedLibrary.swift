@@ -55,6 +55,11 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     }
 
     func libraries() async throws -> [BaseItem] { try await cached("libraries") { try await base.libraries() } }
+    /// The libraries as last answered, read on the spot (one small file): the iPhone's tab bar
+    /// has its library tabs in its first frame, instead of gaining them when the server answers.
+    var savedLibraries: [BaseItem] {
+        (try? Data(contentsOf: file("libraries"))).flatMap { try? JSONDecoder().decode([BaseItem].self, from: $0) } ?? []
+    }
     func resumeItems() async throws -> [BaseItem] { try await cached("resume") { try await base.resumeItems() } }
     func nextUp(limit: Int, seriesId: String?) async throws -> [BaseItem] {
         try await cached("nextUp|\(limit)|\(seriesId ?? "")") { try await base.nextUp(limit: limit, seriesId: seriesId) }

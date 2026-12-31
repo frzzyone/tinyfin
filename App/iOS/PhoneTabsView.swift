@@ -10,13 +10,19 @@ struct PhoneTabsView: View {
     @State private var browser = BrowserModel()
     @State private var actions = PhoneActions()
     @State private var home: HomeModel?
-    @State private var libraries: [BaseItem] = []
+    /// Starts as the libraries saved last time, so the tab bar doesn't change when the server answers.
+    @State private var libraries: [BaseItem]
     @State private var librariesError: String?
     @State private var showPlayer = false
     @State private var lastPlayedID: String?
     @State private var tab = "home"
     /// The pages opened above each tab, the one showing last.
     @State private var pages: [String: [BrowserPage]] = [:]
+
+    init(session: SignedInSession, savedLibraries: [BaseItem] = []) {
+        self.session = session
+        _libraries = State(initialValue: savedLibraries)
+    }
 
     // In steps: as one expression it takes Xcode 16 (GitHub's) too long to type-check.
     var body: some View {
