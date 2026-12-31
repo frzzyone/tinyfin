@@ -80,6 +80,9 @@ final class LibraryGridModel {
     /// The titles showing belong to the filter, genre or search before this one: they stay until
     /// the new ones arrive, so the page doesn't blink empty at every pause in typing.
     @ObservationIgnored private var replacing = false
+    /// How many of the server's rows have been read. Not `items.count`: the server's list changes under a
+    /// list being scrolled (a film watched leaves Unwatched, a new one arrives in Recently added).
+    @ObservationIgnored private var offset = 0
     /// Goes up when another filter's, genre's or search's titles arrive: the page starts at its top.
     private(set) var lists = 0
 
@@ -89,7 +92,7 @@ final class LibraryGridModel {
         self.fetch = fetch
     }
 
-    var hasMore: Bool { replacing || total.map { items.count < $0 } ?? true }
+    var hasMore: Bool { replacing || total.map { offset < $0 } ?? true }
 
     /// The query behind the grid, from the current filter, genre and search.
     static func query(parentId: String?, filter: LibraryFilter, genreId: String?, searchTerm: String,
@@ -116,7 +119,7 @@ final class LibraryGridModel {
     }
 
     var query: ItemQuery {
-        Self.query(parentId: parentId, filter: filter, genreId: genreId, searchTerm: searchTerm, startIndex: replacing ? 0 : items.count)
+        Self.query(parentId: parentId, filter: filter, genreId: genreId, searchTerm: searchTerm, startIndex: replacing ? 0 : offset)
     }
 
     func loadMore() async {
@@ -127,10 +130,19 @@ final class LibraryGridModel {
         do {
             let page = try await fetch(query)
             guard generation == self.generation else { return }
-            items = replacing ? page.items : items + page.items
-            if replacing { lists += 1 }
+            if replacing {
+                items = page.items
+                offset = page.items.count
+                lists += 1
+            } else {
+                // A title already shown comes again when the server's list grew above this page.
+                let shown = Set(items.map(\.id))
+                items += page.items.filter { !shown.contains($0.id) }
+                offset += page.items.count
+            }
             replacing = false
-            total = page.totalRecordCount ?? items.count
+            // Nothing came: that was the end, whatever the count says.
+            total = page.items.isEmpty ? offset : page.totalRecordCount ?? offset
             error = nil
         } catch is CancellationError {
         } catch {
@@ -139,6 +151,7 @@ final class LibraryGridModel {
                 // The last search's titles under this one's error would be a lie.
                 items = []
                 total = nil
+                offset = 0
                 replacing = false
             }
             self.error = describe(error)
@@ -179,7 +192,12 @@ final class LibraryGridModel {
 
     /// After Mark watched / unwatched.
     func update(_ item: BaseItem) {
-        if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = item }
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        // Watched, it has left a list of unwatched titles on the server and the rows behind it moved up one:
+        // the next page starts one earlier. (Marked back, a row is asked for twice and dropped as shown.)
+        let wasWatched = items[index].userData?.played == true, isWatched = item.userData?.played == true
+        if !wasWatched, isWatched, query.filters.contains(.unplayed) { offset = max(0, offset - 1) }
+        items[index] = item
     }
 
     private func restart() async {

@@ -202,6 +202,102 @@ final class AppLogicTests: XCTestCase {
         XCTAssertFalse(grid.hasMore)
     }
 
+    // MARK: A list that changes on the server between two pages
+
+    /// A server holding `titles`, answering a page of them and counting the requests.
+    private func pagedGrid(_ titles: @escaping @MainActor () -> [BaseItem], filter: LibraryFilter = .unwatched,
+                           asked: @escaping @MainActor (Int) -> Void = { _ in }) -> LibraryGridModel {
+        LibraryGridModel(parentId: "lib", filter: filter) { query in
+            await MainActor.run {
+                asked(query.startIndex)
+                let all = titles(), start = min(query.startIndex, all.count)
+                return ItemsResult(items: Array(all[start..<min(all.count, start + query.limit)]), totalRecordCount: all.count,
+                                   startIndex: start)
+            }
+        }
+    }
+
+    /// Unwatched is the list a library opens with. A film watched (or marked) from it leaves the server's
+    /// list, so everything behind it moves up one: the next page used to start one title too far, and that
+    /// title was never shown however far the list was scrolled.
+    func testATitleWatchedFromTheUnwatchedListHidesNoneOfTheRest() async {
+        var onServer = (0..<130).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
+        let grid = pagedGrid({ onServer })
+        await grid.loadMore()
+        XCTAssertEqual(grid.items.count, 60)
+        var watched = grid.items[5]
+        watched.userData = UserItemData(playbackPositionTicks: nil, played: true)
+        onServer.remove(at: 5)
+        grid.update(watched)
+        XCTAssertEqual(grid.items.count, 60, "the watched title stays where it is until the list is loaded again")
+        await grid.loadMore()
+        await grid.loadMore()
+        XCTAssertEqual(grid.items.map(\.id), (0..<130).map { "i\($0)" }, "none missed at the page boundary, none twice")
+        XCTAssertFalse(grid.hasMore)
+    }
+
+    func testATitleMarkedWatchedAndBackIsNotShownTwice() async {
+        let onServer = (0..<100).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
+        let grid = pagedGrid({ onServer })
+        await grid.loadMore()
+        var title = grid.items[5]
+        title.userData = UserItemData(playbackPositionTicks: nil, played: true)
+        grid.update(title)
+        title.userData = UserItemData(playbackPositionTicks: nil, played: false)
+        grid.update(title)
+        await grid.loadMore()
+        await grid.loadMore()
+        XCTAssertEqual(grid.items.map(\.id), (0..<100).map { "i\($0)" })
+        XCTAssertFalse(grid.hasMore)
+    }
+
+    /// Recently added, and a film arrives on the server while the list is being scrolled: everything moves
+    /// down one, so the next page starts with the last title already shown.
+    func testATitleAddedWhileScrollingIsNotShownTwice() async {
+        var onServer = (0..<100).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
+        var asked: [Int] = []
+        let grid = pagedGrid({ onServer }, filter: .recent) { asked.append($0) }
+        await grid.loadMore()
+        onServer.insert(BaseItem(id: "new", name: "New", type: .movie), at: 0)
+        await grid.loadMore()
+        XCTAssertEqual(grid.items.map(\.id), (0..<100).map { "i\($0)" }, "i59 came again at the top of the second page")
+        XCTAssertFalse(grid.hasMore, "the server's rows are all read")
+        await grid.loadMore()
+        XCTAssertEqual(asked, [0, 60])
+    }
+
+    /// A watched title in a list that is not about watching changes nothing on the server's side.
+    func testATitleWatchedFromAnotherListMovesNothing() async {
+        let onServer = (0..<100).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
+        var asked: [Int] = []
+        let grid = pagedGrid({ onServer }, filter: .az) { asked.append($0) }
+        await grid.loadMore()
+        var watched = grid.items[5]
+        watched.userData = UserItemData(playbackPositionTicks: nil, played: true)
+        grid.update(watched)
+        await grid.loadMore()
+        XCTAssertEqual(asked, [0, 60])
+        XCTAssertEqual(grid.items.count, 100)
+    }
+
+    /// A server that counts more titles than it hands out (a title the user may not see) must not be asked
+    /// for the same empty page at every scroll.
+    func testAnEmptyPageEndsTheList() async {
+        var asked: [Int] = []
+        let few = (0..<60).map { BaseItem(id: "i\($0)", name: "Item \($0)", type: .movie) }
+        let grid = LibraryGridModel(parentId: "lib") { query in
+            await MainActor.run { asked.append(query.startIndex) }
+            return ItemsResult(items: query.startIndex == 0 ? few : [], totalRecordCount: 200, startIndex: query.startIndex)
+        }
+        await grid.loadMore()
+        XCTAssertTrue(grid.hasMore)
+        await grid.loadMore()
+        XCTAssertFalse(grid.hasMore, "nothing came: that was the end")
+        await grid.itemAppeared(grid.items[59])
+        XCTAssertEqual(asked, [0, 60])
+        XCTAssertEqual(grid.items.count, 60)
+    }
+
     /// Typing used to empty the page at every pause, which blinked and dropped the outline.
     func testAnotherSearchKeepsTheTitlesUntilTheNewOnesArrive() async {
         var shownDuringFetch: [[String]] = []
