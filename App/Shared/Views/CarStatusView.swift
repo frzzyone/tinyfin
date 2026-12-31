@@ -1,5 +1,7 @@
 import SwiftUI
 
+// The iPhone's (the Mac builds it for its tests). Not the Apple TV's: Xcode 16 refuses these control styles there.
+#if !os(tvOS)
 /// The Car section's status on a paired phone. Every state has the same shape, so the page does
 /// not move as they come and go: a headline with the spinner over its end, then a slot that is
 /// always as tall as the longest detail (and the Try Again button), whatever it holds.
@@ -40,3 +42,4 @@ struct CarStatusView: View {
             .buttonStyle(.bordered).tint(.white).foregroundStyle(BrowserStyle.text).buttonBorderShape(.capsule)
     }
 }
+#endif
