@@ -32,6 +32,14 @@ struct MediaSegmentsAnswer: Decodable {
     var items: [MediaSegment]
 }
 
+extension MediaSegment {
+    /// The segments in the server's answer to `GET /MediaSegments/{itemId}`, as a download keeps it.
+    /// Throws when the data is not such an answer.
+    public static func list(from data: Data) throws -> [MediaSegment] {
+        try JSONCoding.decoder.decode(MediaSegmentsAnswer.self, from: data).items
+    }
+}
+
 /// A skip the player offers while playback is inside a segment.
 public struct SkipOffer: Sendable, Equatable {
     public let label: String    // "Skip Intro"

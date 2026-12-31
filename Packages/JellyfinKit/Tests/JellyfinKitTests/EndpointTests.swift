@@ -491,4 +491,10 @@ final class FormatBadgeTests: XCTestCase {
             XCTFail("a 404 is an error")
         } catch {}
     }
+
+    func testMediaSegmentsURL() {
+        let url = StubServer().client().mediaSegmentsURL(itemId: "e1")
+        XCTAssertEqual(url.path.hasSuffix("/MediaSegments/e1"), true, url.absoluteString)
+        XCTAssertNil(url.query, "nothing but the path")
+    }
 }

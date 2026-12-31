@@ -417,6 +417,12 @@ final class DownloadsTests: XCTestCase {
             return files.appendingPathComponent("sheet-\(mediaSourceId)-\(width)-\(index).jpg")
         }
         func posterURL(for item: BaseItem) -> URL? { files.appendingPathComponent("poster-\(item.id).jpg") }
+        /// Each ask for a title's segments (its intro, credits), by item id.
+        var segmentAsks: [String] = []
+        func segmentsURL(itemId: String) -> URL {
+            segmentAsks.append(itemId)
+            return files.appendingPathComponent("segments-\(itemId).json")
+        }
     }
 
     var root: URL!
@@ -1292,6 +1298,40 @@ final class DownloadsTests: XCTestCase {
         XCTAssertNil(next, "offline too: nothing later is on the phone")
         next = await downloads.following(dune)
         XCTAssertNil(next)
+    }
+
+    // MARK: A download keeps where the intro is
+
+    func testADownloadKeepsTheTitlesSegmentsForItsSkipButton() async throws {
+        let item = film("small", bitrate: 5_000_000)
+        server.items["small"] = item
+        server.streams["small"] = stream(item, copy: false)
+        try Data(#"{"Items":[{"Id":"a","ItemId":"small","Type":"Intro","StartTicks":300000000,"EndTicks":900000000}]}"#.utf8)
+            .write(to: root.appendingPathComponent("segments-small.json"))
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        XCTAssertEqual(server.segmentAsks, ["small"])
+        try await finish(downloads, "small")
+        let service = try XCTUnwrap(downloads.playbackService(for: item))
+        let segments = try await service.segments(item)
+        XCTAssertEqual(segments, [MediaSegment(type: .intro, start: 30, end: 90)], "offline too, the player can offer Skip Intro")
+    }
+
+    func testAServerWithoutSegmentsLeavesNothingBesideTheDownload() async throws {
+        let item = film("small", bitrate: 5_000_000)
+        server.items["small"] = item
+        server.streams["small"] = stream(item, copy: false)
+        // An old server's answer to an address it doesn't know.
+        try Data("<html>Not found</html>".utf8).write(to: root.appendingPathComponent("segments-small.json"))
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "small")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: downloads.store.file("small", LocalPlaybackService.segmentsFile).path),
+                       "what isn't an answer isn't kept")
+        let service = try XCTUnwrap(downloads.playbackService(for: item))
+        let segments = try await service.segments(item)
+        XCTAssertEqual(segments, [])
+        XCTAssertEqual(downloads.record("small")?.isDone, true, "and the download is none the worse for it")
     }
 }
 

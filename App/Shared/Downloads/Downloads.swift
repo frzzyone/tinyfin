@@ -29,6 +29,8 @@ protocol DownloadServer: ProgressServer {
     func request(_ url: URL) -> URLRequest
     func subtitleURL(itemId: String, mediaSourceId: String, streamIndex: Int, picture: Bool) -> URL
     func posterURL(for item: BaseItem) -> URL?
+    /// The title's intro, recap and credits (`GET /MediaSegments/{itemId}`), for the skip button offline.
+    func segmentsURL(itemId: String) -> URL
     /// One sheet of the scrub previews.
     func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL
     /// Tinyfin's own strings on the server: the queue the Mac fills (`SendToPhone`).
@@ -324,15 +326,20 @@ final class Downloads {
         }
     }
 
-    /// The poster and subtitle files: small, fetched while the app is open. A picture track the
-    /// server hasn't extracted yet is simply left out. The poster goes first: each subtitle can
-    /// take its whole timeout, and the app may be suspended by then.
+    /// The poster, the segments and the subtitle files: small, fetched while the app is open. A
+    /// picture track the server hasn't extracted yet is simply left out. The poster goes first: each
+    /// subtitle can take its whole timeout, and the app may be suspended by then.
     private func fetchExtras(_ record: DownloadRecord, subtitles: [(index: Int, picture: Bool)], server: DownloadServer) async {
-        var urls: [(URL, String)] = subtitles.map { sub in
+        let urls: [(URL, String)] = subtitles.map { sub in
             (server.subtitleURL(itemId: record.id, mediaSourceId: record.source?.id ?? record.id, streamIndex: sub.index, picture: sub.picture),
              LocalPlaybackService.subtitleFile(sub.index, picture: sub.picture))
         }
-        if let poster = server.posterURL(for: record.item) { urls.insert((poster, LocalPlaybackService.posterFile), at: 0) }
+        if let poster = server.posterURL(for: record.item) {
+            await fetch(poster, to: LocalPlaybackService.posterFile, of: record.id, server: server)
+        }
+        // Where the intro, recap and credits are, for the skip button offline.
+        _ = await fetchFile(server.segmentsURL(itemId: record.id), to: LocalPlaybackService.segmentsFile, of: record.id,
+                            server: server, accept: { (try? MediaSegment.list(from: $0)) != nil })
         for (url, name) in urls { await fetch(url, to: name, of: record.id, server: server) }
         if var updated = self.record(record.id), updated.item.mediaSources != nil {
             // Keep only the subtitle tracks whose files arrived.
@@ -837,6 +844,8 @@ struct JellyfinDownloadServer: DownloadServer {
     func previewURL(itemId: String, mediaSourceId: String, width: Int, index: Int) -> URL {
         client.trickplaySheetURL(itemId: itemId, mediaSourceId: mediaSourceId, width: width, index: index)
     }
+
+    func segmentsURL(itemId: String) -> URL { client.mediaSegmentsURL(itemId: itemId) }
 
     /// The series' poster for an episode (what the Downloads tab shows), else the item's.
     func posterURL(for item: BaseItem) -> URL? {

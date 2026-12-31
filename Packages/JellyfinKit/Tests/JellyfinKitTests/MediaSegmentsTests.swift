@@ -58,4 +58,12 @@ final class MediaSegmentsTests: XCTestCase {
         XCTAssertNil(SkipRules.offer(at: 29.9, in: SkipRules.offers([segment(.intro, 30, 90)], duration: 1800)))
         XCTAssertNil(SkipRules.offer(at: 10, in: []))
     }
+
+    func testASavedAnswerReadsBackAsTheSegments() throws {
+        // What a download keeps beside the film: the server's answer, as it came.
+        let answer = Data(#"{"Items":[{"Id":"a","ItemId":"e1","Type":"Intro","StartTicks":300000000,"EndTicks":900000000}],"TotalRecordCount":1}"#.utf8)
+        XCTAssertEqual(try MediaSegment.list(from: answer), [MediaSegment(type: .intro, start: 30, end: 90)])
+        XCTAssertEqual(try MediaSegment.list(from: Data(#"{"Items":[]}"#.utf8)), [])
+        XCTAssertThrowsError(try MediaSegment.list(from: Data("<html>Not found</html>".utf8)), "an error page is not an answer")
+    }
 }

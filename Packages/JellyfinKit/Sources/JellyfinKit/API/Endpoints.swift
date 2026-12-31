@@ -120,6 +120,11 @@ extension JellyfinClient {
         return result.items
     }
 
+    /// Where `mediaSegments(itemId:)` asks: a download fetches the answer as a file.
+    public func mediaSegmentsURL(itemId: String) -> URL {
+        url("/MediaSegments/\(itemId)")
+    }
+
     /// Genres present in the video libraries (or one library), by name.
     public func genres(libraryId: String? = nil) async throws -> [NameGuidPair] {
         let result: ItemsResult = try await get("/Genres", query: [

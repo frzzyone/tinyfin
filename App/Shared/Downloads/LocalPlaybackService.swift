@@ -55,8 +55,12 @@ struct LocalPlaybackService: PlaybackService {
     /// The next episode, from the server's order or the phone's own downloads.
     func following(_ item: BaseItem) async throws -> BaseItem? { await whatFollows(item) }
 
-    /// Not saved with a download: no skip button offline.
-    func segments(_ item: BaseItem) async throws -> [MediaSegment] { [] }
+    /// The server's answer, saved beside the film when the download began; none when it wasn't (an older
+    /// download, or a server that knows no segments).
+    func segments(_ item: BaseItem) async throws -> [MediaSegment] {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.segmentsFile)) else { return [] }
+        return (try? MediaSegment.list(from: data)) ?? []
+    }
 
     func reportStart(_ report: PlaybackReport) async throws {}
     func reportProgress(_ report: PlaybackReport) async throws { onReport(report.itemId, Ticks.seconds(report.positionTicks), false) }
@@ -64,6 +68,7 @@ struct LocalPlaybackService: PlaybackService {
     func endEncoding(playSessionId: String) async throws {}
 
     static let posterFile = "poster.jpg"
+    static let segmentsFile = "segments.json"
     static func previewFile(width: Int, index: Int) -> String { "preview-\(width)-\(index).jpg" }
     static func subtitleFile(_ index: Int, picture: Bool) -> String { "sub-\(index).\(picture ? "sup" : "srt")" }
 }
