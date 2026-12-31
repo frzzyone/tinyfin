@@ -85,6 +85,24 @@ final class DownloadStore {
         }
     }
 
+    /// Whose downloads these are: "server address|user id", written the first time a signed-in server
+    /// is seen; nil before that, and after `deleteAll()`.
+    var owner: String? {
+        get {
+            let text = try? String(contentsOf: root.appendingPathComponent("owner"), encoding: .utf8)
+            return text?.isEmpty == false ? text : nil
+        }
+        set {
+            let file = root.appendingPathComponent("owner")
+            guard let newValue else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try? newValue.write(to: file, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// Bytes on disk for a download.
     func bytes(_ id: String) -> Int64 {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: [.fileSizeKey])) ?? []

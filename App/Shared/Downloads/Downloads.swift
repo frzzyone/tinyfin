@@ -18,6 +18,8 @@ protocol DownloadTransfer: AnyObject {
 
 /// The server calls downloads need.
 protocol DownloadServer: ProgressServer {
+    /// The account this server speaks for, "address|user id"; nil without a signed-in user.
+    var account: String? { get }
     /// What PlaybackInfo offers at the download quality: the original (Direct Play) or a copy.
     func resolveDownload(_ item: BaseItem) async throws -> ResolvedStream
     func item(id: String) async throws -> BaseItem
@@ -155,6 +157,7 @@ final class Downloads {
         // The record is saved once the server has answered: a second ask meanwhile (a double tap) must not
         // put a fresh record over the one whose download has begun by then.
         guard record(item.id) == nil, !adding.contains(item.id), let server = server() else { return }
+        adopt(server)
         adding.insert(item.id)
         let full = (try? await server.item(id: item.id)) ?? item
         adding.remove(item.id)
@@ -668,12 +671,17 @@ final class Downloads {
         if let server = server() {
             _ = try? await withTimeout(5) { [queue] in await queue.flush(to: server) }
         }
-        transfer?.cancelAll()
         if let server = server() {
             for session in records.compactMap(\.playSessionId) {
                 Task.detached { try? await server.endEncoding(playSessionId: session) }
             }
         }
+        discardAll()
+    }
+
+    /// Everything on the phone goes, and nothing is sent: transfers, files, records, unsent viewing.
+    private func discardAll() {
+        transfer?.cancelAll()
         accountGeneration += 1
         lastProgressRefresh = nil
         previewsTask?.cancel()
@@ -683,6 +691,16 @@ final class Downloads {
         queue = ProgressQueue(url: store.root.appendingPathComponent("progress.json"))
         records = []
         received = [:]
+    }
+
+    /// The downloads belong to the account that made them. Another account signed in with no sign-out in
+    /// between (the server ended the session, and someone else signed in): the first account's downloads
+    /// and unsent viewing are not this one's to see or to send. An older install's downloads, saved before
+    /// owners were written, go to whoever is signed in.
+    private func adopt(_ server: DownloadServer) {
+        guard let account = server.account, store.owner != account else { return }
+        if store.owner != nil { discardAll() }
+        store.owner = account
     }
 
     // MARK: Watching and keeping things ready
@@ -724,6 +742,7 @@ final class Downloads {
     /// return to the foreground, when the network comes back, after a stop, and in the background.
     func sync() async {
         guard !syncing, let server = server() else { return }
+        adopt(server)
         syncing = true
         defer { syncing = false }
         let generation = accountGeneration
@@ -807,6 +826,8 @@ final class Downloads {
 struct JellyfinDownloadServer: DownloadServer {
     let client: JellyfinClient
     let capabilities: PlaybackCapabilities
+
+    var account: String? { client.userId.map { "\(client.baseURL.absoluteString)|\($0)" } }
 
     func resolveDownload(_ item: BaseItem) async throws -> ResolvedStream {
         // Subtitle -1: nothing burnt in; the tracks come along as files.

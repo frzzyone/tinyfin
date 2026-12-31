@@ -7,6 +7,12 @@ struct TinyJellyfinPhoneApp: App {
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Who is signed in, to notice another account.
+    private var signedInAs: String? {
+        if case .signedIn(let session) = model.session.state { return session.server.url.absoluteString + "|" + session.userId }
+        return nil
+    }
+
     init() {
         let model = AppModel()
         _model = State(initialValue: model)
@@ -80,6 +86,11 @@ struct TinyJellyfinPhoneApp: App {
                         DownloadManager.shared.scheduleRefresh()
                     default: break
                     }
+                }
+                // Signed in (also as someone else, after the server ended a session): the downloads are
+                // checked against the account at once, not at the next return to the app.
+                .onChange(of: signedInAs) { _, account in
+                    if account != nil { Task { await model.downloads.sync() } }
                 }
                 // Swiped away from the app switcher mid-film (background audio keeps the app
                 // running): tell the server, or it keeps transcoding for nobody.

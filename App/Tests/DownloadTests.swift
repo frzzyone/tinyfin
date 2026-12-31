@@ -328,6 +328,8 @@ final class DownloadsTests: XCTestCase {
     }
 
     final class FakeServer: DownloadServer, @unchecked Sendable {
+        /// Who is signed in: "address|user id".
+        var account: String? = "https://jf.test|frank"
         var streams: [String: ResolvedStream] = [:]
         var items: [String: BaseItem] = [:]
         var nextUpBySeries: [String: BaseItem] = [:]
@@ -1360,6 +1362,71 @@ final class DownloadsTests: XCTestCase {
         downloads.delete("small")
         await downloads.download(item)
         XCTAssertEqual(transfer.begun.filter { $0.id == "small" }.count, 2)
+    }
+
+    // MARK: Another account on the same phone
+
+    func testAnotherAccountWithoutASignOutTakesNothingOver() async throws {
+        let item = film("finch", bitrate: 4_000_000)
+        server.streams["finch"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "finch")
+        downloads.played("finch", position: 100, stopped: false)      // viewing the server hasn't had yet
+        XCTAssertEqual(downloads.store.owner, "https://jf.test|frank", "the downloads are frank's")
+        let media = downloads.store.file("finch", downloads.record("finch")!.mediaFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: media.path))
+
+        // The server ended frank's session, and grace signed in on this phone: no sign-out in between.
+        server.account = "https://jf.test|grace"
+        await downloads.sync()
+        XCTAssertTrue(downloads.records.isEmpty, "frank's downloads are not grace's to see")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: media.path))
+        XCTAssertEqual(server.updates, [], "and his viewing is not sent as hers")
+        XCTAssertEqual(downloads.store.owner, "https://jf.test|grace")
+        XCTAssertTrue(transfer.cancelled.contains("*"), "what was still downloading is stopped")
+
+        // From here it is her phone: a download of hers stays through the next sync.
+        let hers = film("dune", bitrate: 4_000_000)
+        server.streams["dune"] = stream(hers, copy: false)
+        await downloads.download(hers)
+        try await finish(downloads, "dune")
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("dune"))
+    }
+
+    func testTheSameAccountKeepsItsDownloads() async throws {
+        let item = film("finch", bitrate: 4_000_000)
+        server.streams["finch"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "finch")
+
+        // An install from before owners were written: whoever is signed in owns what is there.
+        downloads.store.owner = nil
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("finch"))
+        XCTAssertEqual(downloads.store.owner, "https://jf.test|frank")
+
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("finch"), "the same account again changes nothing")
+
+        // A server that can't say who is signed in: nothing is touched.
+        server.account = nil
+        await downloads.sync()
+        XCTAssertNotNil(downloads.record("finch"))
+        XCTAssertEqual(downloads.store.owner, "https://jf.test|frank")
+    }
+
+    func testSignOutForgetsTheOwner() async throws {
+        let item = film("finch", bitrate: 4_000_000)
+        server.streams["finch"] = stream(item, copy: false)
+        let downloads = makeDownloads()
+        await downloads.download(item)
+        try await finish(downloads, "finch")
+        await downloads.signOut()
+        XCTAssertNil(downloads.store.owner)
+        XCTAssertTrue(downloads.records.isEmpty)
     }
 }
 
