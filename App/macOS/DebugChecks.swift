@@ -117,6 +117,8 @@ struct DebugChecks {
             check("key \(digit) jumps to \(Int(target)) s", landed, String(format: "at %.0f s", player.position))
         }
 
+        await checkQuality()
+
         // The end: "Watched" with Play Again and Close, and a click doesn't restart it.
         await player.seek(to: player.duration - 6)
         let ended = await waitUntil(60) { player.status == .ended }
@@ -141,6 +143,35 @@ struct DebugChecks {
     // MARK: Synthetic events, delivered through NSApp so local monitors and SwiftUI see them
 
     /// Press and release 80 ms apart, the clicks of a double-click 150 ms apart, as a hand would.
+    /// Quality with the real engine: a pick taken back leaves what plays (early, while the server is
+    /// asked, and later, while the new stream is opened), and a pick left alone lands.
+    private func checkQuality() async {
+        guard let playing = player.session?.quality,
+              let other = player.qualityOptions.first(where: { !$0.isOriginal && $0 != playing }) else {
+            return report("SKIP quality — nothing else to pick")
+        }
+        for delay in [0.3, 3.0] {
+            player.selectQuality(other)
+            await wait(delay)
+            player.selectQuality(playing)
+            let before = player.position
+            let gaveUp = !player.isSwitching
+            await wait(8)
+            check("\(other.label) taken back after \(delay) s leaves \(playing.label) playing",
+                  gaveUp && !player.isSwitching && player.session?.quality == playing && player.switchError == nil
+                      && player.status == .playing && player.position > before + 5,
+                  String(format: "status \(player.status), %.0f s on, quality \(player.session?.quality.label ?? "none"), error \(player.switchError ?? "none")",
+                         player.position - before))
+        }
+        player.selectQuality(other)
+        let landed = await waitUntil(90) { player.session?.quality == other && !player.isSwitching && player.status == .playing }
+        check("\(other.label) left alone lands", landed, "quality \(player.session?.quality.label ?? "none"), error \(player.switchError ?? "none")")
+        // Back, so the title ends as it started (and the preference is what it was).
+        player.selectQuality(playing)
+        let back = await waitUntil(90) { player.session?.quality == playing && !player.isSwitching && player.status == .playing }
+        check("and back to \(playing.label)", back, "quality \(player.session?.quality.label ?? "none"), error \(player.switchError ?? "none")")
+    }
+
     private func click(_ window: NSWindow, count: Int = 1, at x: Double = 0.5) async {
         let rect = window.contentLayoutRect
         await click(window, count: count, point: NSPoint(x: rect.minX + rect.width * x, y: rect.midY))
