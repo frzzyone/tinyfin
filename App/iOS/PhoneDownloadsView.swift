@@ -463,11 +463,11 @@ struct CarSection: View {
             case .searching:
                 CarStatusView(headline: car.busyHeadline, detail: CarStatusView.waitingDetail, busy: true)
             case .syncing:
-                CarStatusView(headline: car.busyHeadline, detail: free, busy: true)
+                CarStatusView(headline: car.busyHeadline, detail: free, busy: true, progress: car.sendingProgress)
             case .waitingForCar:
                 CarStatusView(headline: "Waiting for the car", detail: CarStatusView.waitingDetail)
             case .ready:
-                CarStatusView(headline: car.readyHeadline, detail: free)
+                CarStatusView(headline: car.readyHeadline, detail: free, progress: car.sendingProgress)
             case .full:
                 CarStatusView(headline: "Car box is full", detail: free)
             case .failed(let reason):

@@ -80,10 +80,13 @@ final class ImmediateTransfer: CarUploadTransfer {
     func cancelAll() { cancelled += 1 }
 }
 
-/// Takes uploads and never sends them.
+/// Takes uploads and never sends them: they stay waiting, as in the real session.
 final class SilentTransfer: CarUploadTransfer {
-    func queued() async -> [String: Int64] { [:] }
-    func enqueue(_ uploads: [CarUpload], client: CarClient) {}
+    var waiting: [String: Int64] = [:]
+    func queued() async -> [String: Int64] { waiting }
+    func enqueue(_ uploads: [CarUpload], client: CarClient) {
+        for upload in uploads { waiting[upload.path] = upload.file.size - upload.offset }
+    }
     func prioritize(_ itemId: String) async {}
     func cancelAll() {}
 }
@@ -307,6 +310,32 @@ final class CarSyncModelTests: XCTestCase {
         XCTAssertEqual(model.titleState(record), .sending(0.4, bytesPerSecond: nil), "no rate before a second has passed")
         model.uploadProgress(record.id, fraction: 0.5, bytesPerSecond: 11_000_000)
         XCTAssertEqual(model.titleState(record), .sending(0.5, bytesPerSecond: 11_000_000))
+    }
+
+    func testTheBarIsHowMuchOfTheRunHasBeenSent() async throws {
+        let (model, _) = try makeModel(["finch"])
+        model.transfer = nil
+        await pair(model)
+        XCTAssertNil(model.sendingProgress, "nothing handed over: no bar")
+        let silent = SilentTransfer()   // takes the files and sends none: the test says how far they are
+        model.transfer = silent
+        await model.sync(interactive: true)
+        // The film's video (2048 bytes), subtitle (64) and poster (128): 2240 to send.
+        let id = hex("finch")
+        XCTAssertEqual(model.sendingProgress, 0)
+        XCTAssertEqual(silent.waiting.count, 3)
+        model.uploadProgress(id, fraction: 0.5, path: "\(id)/video.ts", left: 1024)
+        XCTAssertEqual(try XCTUnwrap(model.sendingProgress), 1024.0 / 2240, accuracy: 0.0001)
+        // A sync meanwhile (another download finished) keeps the run and what it has sent: the
+        // transfer's count of the video is from before the report above.
+        await model.sync(interactive: true)
+        XCTAssertEqual(try XCTUnwrap(model.sendingProgress), 1024.0 / 2240, accuracy: 0.0001)
+        model.uploadFinished(id, path: "\(id)/poster.jpg", size: 128, error: nil)
+        XCTAssertEqual(try XCTUnwrap(model.sendingProgress), (1024.0 + 128) / 2240, accuracy: 0.0001)
+        model.uploadFinished(id, path: "\(id)/sub.3.eng.srt", size: 64, error: nil)
+        model.uploadFinished(id, path: "\(id)/video.ts", size: 2048, error: nil)
+        XCTAssertNil(model.sendingProgress, "all sent: the bar goes")
+        withExtendedLifetime(silent) {}
     }
 
     func testAnUnpairedBoxIsNotPairedFromTheBackground() async throws {

@@ -300,7 +300,10 @@ final class CarUploadManager: NSObject, CarUploadTransfer, URLSessionDataDelegat
         guard due else { return }
         // Of the whole file, counting what the box already had.
         let fraction = Double(entry.offset + totalBytesSent) / Double(entry.size)
-        Task { @MainActor in self.model?.uploadProgress(entry.itemId, fraction: fraction, bytesPerSecond: rate) }
+        let left = entry.size - entry.offset - totalBytesSent
+        Task { @MainActor in
+            self.model?.uploadProgress(entry.itemId, fraction: fraction, bytesPerSecond: rate, path: entry.path, left: left)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

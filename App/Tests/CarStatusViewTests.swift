@@ -19,6 +19,8 @@ final class CarStatusViewTests: XCTestCase {
             ("waiting", CarStatusView(headline: "Waiting for the car", detail: CarStatusView.waitingDetail)),
             ("up to date", CarStatusView(headline: "Car is up to date", detail: "12 GB free in the car")),
             ("sending", CarStatusView(headline: "Sending 2 titles to the car", detail: "12 GB free in the car")),
+            ("sending, with its bar", CarStatusView(headline: "Sending 2 titles to the car", detail: "12 GB free in the car", progress: 0.36)),
+            ("syncing while sending", CarStatusView(headline: "Syncing with the car…", detail: "12 GB free in the car", busy: true, progress: 0.36)),
             ("full", CarStatusView(headline: "Car box is full", detail: "0 KB free in the car")),
             ("failed", CarStatusView(headline: "Couldn't sync with the car", retry: {})),
         ]

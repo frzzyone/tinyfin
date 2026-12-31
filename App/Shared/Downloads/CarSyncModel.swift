@@ -63,6 +63,10 @@ final class CarSyncModel {
     private(set) var queuedPaths: Set<String> = []
     /// Titles with files still to send.
     var queuedIds: Set<String> { Set(queuedPaths.map { String($0.prefix(32)) }) }
+    /// The run of files being sent, for the Car section's bar: the bytes each will still send, and
+    /// the bytes the run had to send in all. A run ends when nothing is left of it.
+    private var bytesLeft: [String: Int64] = [:]
+    private var runBytes: Int64 = 0
     private(set) var waitingForSpace: Set<String> = []
     private(set) var couldntSend: [String: String] = [:]
     var isPaired: Bool { pairedBoxId != nil }
@@ -243,7 +247,9 @@ final class CarSyncModel {
         for upload in plan.uploads { couldntSend[upload.itemId] = nil }
 
         carFiles = Dictionary(files.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a })
-        queuedPaths = Set(queued.keys).union(transfer == nil ? [] : plan.uploads.map(\.path))
+        let handed = transfer == nil ? [] : plan.uploads
+        count(waiting: queued, handed: handed)
+        queuedPaths = Set(queued.keys).union(handed.map(\.path))
         waitingForSpace = Set(plan.waitingForSpace)
         freeBytes = (try? await client.info().freeBytes) ?? freeBytes
         if let want = plan.wantNow {
@@ -342,14 +348,44 @@ final class CarSyncModel {
 
     func noteAnswer(_ text: String, at date: Date = Date()) { lastAnswer = (text, date) }
 
-    /// A video's progress, and the rate it's going at (bytes a second) once measurable.
-    func uploadProgress(_ itemId: String, fraction: Double, bytesPerSecond: Double? = nil) {
+    /// A video's progress, and the rate it's going at (bytes a second) once measurable. `left`:
+    /// the bytes of its file (`path`) still to send.
+    func uploadProgress(_ itemId: String, fraction: Double, bytesPerSecond: Double? = nil, path: String? = nil, left: Int64? = nil) {
         sending[itemId] = fraction
         if let bytesPerSecond { sendingRate[itemId] = bytesPerSecond }
+        if let path, let left, bytesLeft[path] != nil { bytesLeft[path] = max(0, left) }
+    }
+
+    /// Takes a sync's files into the run being sent: those the transfer already had (`waiting`,
+    /// with the bytes each will still send) and those just handed to it. Called before
+    /// `queuedPaths` changes: with nothing left of the last run, a new one starts.
+    private func count(waiting: [String: Int64], handed: [CarUpload]) {
+        if queuedPaths.isEmpty {
+            bytesLeft = [:]
+            runBytes = 0
+        }
+        // What a progress report said since is newer than the transfer's answer at the sync's start.
+        for (path, left) in waiting where bytesLeft[path] == nil {
+            bytesLeft[path] = left
+            runBytes += left
+        }
+        for upload in handed {
+            let left = max(0, upload.file.size - upload.offset)
+            runBytes += left - (bytesLeft[upload.path] ?? 0)   // sent again: what the run has sent stays
+            bytesLeft[upload.path] = left
+        }
+    }
+
+    /// How far the run of files being sent to the car is, by bytes (0 to 1); nil with nothing to send.
+    var sendingProgress: Double? {
+        guard !queuedPaths.isEmpty, runBytes > 0 else { return nil }
+        let left = queuedPaths.reduce(Int64(0)) { $0 + (bytesLeft[$1] ?? 0) }
+        return min(1, max(0, 1 - Double(left) / Double(runBytes)))
     }
 
     func uploadFinished(_ itemId: String, path: String, size: Int64, error: CarError?) {
         queuedPaths.remove(path)
+        bytesLeft[path] = nil
         if !queuedIds.contains(itemId) {
             sending[itemId] = nil
             sendingRate[itemId] = nil
