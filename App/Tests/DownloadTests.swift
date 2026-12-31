@@ -99,12 +99,18 @@ final class ProgressQueueTests: XCTestCase {
         var failing: Set<String> = []
         var sent: [(String, Double, Bool, Date)] = []
 
+        /// What asking about an item, or sending its viewing, fails with.
+        var askErrors: [String: Error] = [:]
+        var sendErrors: [String: Error] = [:]
+
         func userData(itemId: String) async throws -> UserItemData? {
             if failing.contains(itemId) { throw URLError(.notConnectedToInternet) }
+            if let error = askErrors[itemId] { throw error }
             return data[itemId]
         }
 
         func updateUserData(_ itemId: String, positionSeconds: Double, played: Bool, lastPlayed: Date) async throws -> UserItemData {
+            if let error = sendErrors[itemId] { throw error }
             sent.append((itemId, positionSeconds, played, lastPlayed))
             return UserItemData(played: played)
         }
@@ -147,6 +153,38 @@ final class ProgressQueueTests: XCTestCase {
         XCTAssertEqual(server.sent.first?.3, watched, "stamped with when it was watched, not when it was sent")
         XCTAssertEqual(Array(queue.entries.keys), ["offline"], "kept for next time")
         XCTAssertEqual(Array(ProgressQueue(url: url).entries.keys), ["offline"])
+    }
+
+    func testViewingOfATitleGoneFromTheServerIsDropped() async {
+        let queue = ProgressQueue(url: url)
+        for id in ["gone", "goneOnSending", "broken", "fine"] {
+            queue.record(itemId: id, positionSeconds: 600, runtimeSeconds: 3000)
+        }
+        let server = FakeServer()
+        server.askErrors["gone"] = JellyfinError.server(status: 404, message: nil)
+        server.sendErrors["goneOnSending"] = JellyfinError.server(status: 404, message: nil)
+        server.askErrors["broken"] = JellyfinError.server(status: 500, message: nil)
+
+        let settled = await queue.flush(to: server)
+        XCTAssertEqual(settled, ["fine": false], "nothing is settled about a title the server no longer has")
+        XCTAssertEqual(server.sent.map(\.0), ["fine"])
+        XCTAssertEqual(Array(queue.entries.keys), ["broken"],
+                       "a title gone from the server is not asked about for ever; a server in trouble is asked again")
+        XCTAssertEqual(Array(ProgressQueue(url: url).entries.keys), ["broken"])
+    }
+
+    /// A server (or a proxy in front of it) that answers 404 to everything says nothing about one title.
+    func testAServerThatSaysNotFoundToEverythingLosesNoViewing() async {
+        let queue = ProgressQueue(url: url)
+        queue.record(itemId: "a", positionSeconds: 600, runtimeSeconds: 3000)
+        queue.record(itemId: "b", positionSeconds: 900, runtimeSeconds: 3000)
+        let server = FakeServer()
+        server.askErrors["a"] = JellyfinError.server(status: 404, message: nil)
+        server.askErrors["b"] = JellyfinError.server(status: 404, message: nil)
+        let settled = await queue.flush(to: server)
+        XCTAssertEqual(settled, [:])
+        XCTAssertEqual(Set(queue.entries.keys), ["a", "b"], "kept until the server answers for something")
+        XCTAssertEqual(Set(ProgressQueue(url: url).entries.keys), ["a", "b"])
     }
 
     func testJellyfinDatesWithSevenFractionDigits() {

@@ -37,14 +37,18 @@ final class ProgressQueue {
     }
 
     /// Sends every entry. An entry the server watched past since (a later `lastPlayedDate`) is
-    /// dropped; one that fails stays for next time. Returns whether each item it settled ended up
+    /// dropped; one that fails stays for next time, unless the server no longer has the title (404, while it answers about another). Returns whether each item it settled ended up
     /// watched on the server.
     @discardableResult
     func flush(to server: ProgressServer) async -> [String: Bool] {
         var settled: [String: Bool] = [:]
+        /// Entries the server said 404 to, and whether it answered properly about any title in this go.
+        var gone: [String: Entry] = [:]
+        var answered = false
         for (itemId, entry) in entries {
             do {
                 let current = try await server.userData(itemId: itemId)
+                answered = true
                 if let last = current?.lastPlayedDate.flatMap(Self.date), last > entry.watched {
                     settled[itemId] = current?.played ?? false
                 } else {
@@ -54,9 +58,16 @@ final class ProgressQueue {
                 }
                 // Only if nothing newer was recorded while the request ran.
                 if entries[itemId] == entry { entries[itemId] = nil }
+            } catch JellyfinError.server(status: 404, _) {
+                gone[itemId] = entry
             } catch {
                 continue
             }
+        }
+        // Gone from the server: there is nobody to tell, now or later. Only when the server answered about
+        // another title in the same go: one that says 404 to everything says nothing about this one.
+        if answered {
+            for (itemId, entry) in gone where entries[itemId] == entry { entries[itemId] = nil }
         }
         save()
         return settled
