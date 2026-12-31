@@ -370,7 +370,13 @@ final class DownloadsTests: XCTestCase {
             guard let stream = streams[item.id] else { throw JellyfinError.noPlayableStream(nil) }
             return stream
         }
+        /// How long each ask for an item takes, in the order they come; none left: answered at once.
+        var itemWaits: [TimeInterval] = []
         func item(id: String) async throws -> BaseItem {
+            if !itemWaits.isEmpty {
+                let wait = itemWaits.removeFirst()
+                try? await Task.sleep(for: .seconds(wait))
+            }
             if unreachable.contains(id) { throw URLError(.notConnectedToInternet) }
             guard let item = items[id] else { throw JellyfinError.server(status: 404, message: nil) }
             return item
@@ -1332,6 +1338,28 @@ final class DownloadsTests: XCTestCase {
         let segments = try await service.segments(item)
         XCTAssertEqual(segments, [])
         XCTAssertEqual(downloads.record("small")?.isDone, true, "and the download is none the worse for it")
+    }
+
+    // MARK: Asked for twice
+
+    func testATitleAskedForTwiceAtOnceDownloadsOnce() async throws {
+        let item = film("small", bitrate: 5_000_000)
+        server.items["small"] = item
+        server.streams["small"] = stream(item, copy: false)
+        // A double tap: the second ask about the title is answered after the first one's download began.
+        server.itemWaits = [0.05, 0.4]
+        let downloads = makeDownloads()
+        async let first: Void = downloads.download(item)
+        async let second: Void = downloads.download(item)
+        _ = await (first, second)
+        XCTAssertEqual(transfer.begun.filter { $0.id == "small" }.count, 1, "one transfer, not a second one over the same file")
+        XCTAssertEqual(downloads.record("small")?.status, .downloading, "and the record is still the one that began")
+        XCTAssertEqual(downloads.records.filter { $0.id == "small" }.count, 1)
+
+        // Later, once it is deleted, it can be downloaded again.
+        downloads.delete("small")
+        await downloads.download(item)
+        XCTAssertEqual(transfer.begun.filter { $0.id == "small" }.count, 2)
     }
 }
 

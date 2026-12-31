@@ -84,6 +84,8 @@ final class Downloads {
     }
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var beginning: Set<String> = []
+    /// Titles asked for whose record isn't saved yet: the server is being asked about them.
+    @ObservationIgnored private var adding: Set<String> = []
     /// When unfinished downloads were last checked for being watched (internal for tests).
     @ObservationIgnored var lastWatchedCheck: Date?
     /// Downloads whose missing subtitles were asked for this launch: a track the server never
@@ -150,8 +152,12 @@ final class Downloads {
     // MARK: Starting
 
     func download(_ item: BaseItem, kind: DownloadRecord.Kind = .user) async {
-        guard record(item.id) == nil, let server = server() else { return }
+        // The record is saved once the server has answered: a second ask meanwhile (a double tap) must not
+        // put a fresh record over the one whose download has begun by then.
+        guard record(item.id) == nil, !adding.contains(item.id), let server = server() else { return }
+        adding.insert(item.id)
         let full = (try? await server.item(id: item.id)) ?? item
+        adding.remove(item.id)
         // What it will be is settled by the server when the download begins.
         let record = DownloadRecord(item: full, kind: kind, isCopy: !DownloadSize.isOriginal(full),
                                     mediaFile: "media", expectedBytes: DownloadSize.estimate(full) ?? 0)
