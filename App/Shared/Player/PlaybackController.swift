@@ -133,6 +133,9 @@ final class PlaybackController {
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var switchTask: Task<Void, Never>?
+    /// Where the switch under way is going. Picks made meanwhile start from it, not from the stream
+    /// still playing, so a quality and a track picked one after the other both hold.
+    @ObservationIgnored private var pendingSwitch: (quality: QualityPreset, burnIn: Int?, audio: Int?, persistQuality: Bool)?
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
     @ObservationIgnored private var followingTask: Task<Void, Never>?
     @ObservationIgnored private var segments: [MediaSegment] = []
@@ -378,6 +381,7 @@ final class PlaybackController {
         session = nil
         wantsToPlay = false
         isSwitching = false
+        pendingSwitch = nil
         switchError = nil
         subtitleText = nil
         subtitleBitmap = nil
@@ -493,25 +497,31 @@ final class PlaybackController {
         Task { await seek(to: duration * Double(min(max(tenth, 0), 9)) / 10) }
     }
 
+    /// Where the stream is going: the switch under way, or else what plays.
+    private var heading: (quality: QualityPreset, burnIn: Int?, audio: Int?)? {
+        if let pending = pendingSwitch { return (pending.quality, pending.burnIn, pending.audio) }
+        return session.map { ($0.quality, $0.burnInSubtitle, $0.audio) }
+    }
+
     // MARK: Quality
 
     func selectQuality(_ quality: QualityPreset) {
-        guard let session, quality != session.quality else { return }
+        guard let heading, quality != heading.quality else { return }
         performSwitch(quality: quality, burnIn: burnInRequest, audio: selectedAudio, persistQuality: true)
     }
 
     /// Another audio track: in place during Direct Play (a short pause, like a seek), otherwise a
     /// new stream from the server, switched seamlessly like a quality change.
     func selectAudio(_ index: Int) {
-        guard let session, index != session.audio else { return }
+        guard let session, let heading, index != heading.audio else { return }
         selectedAudio = index   // checked in the menu at once; a failed switch puts it back
-        if session.playMethod == .directPlay, let engine {
+        if session.playMethod == .directPlay, pendingSwitch == nil, let engine {
             // Every track is in the file being read: switch in place rather than download it twice.
             self.session?.audio = index
             Task { await engine.selectAudioTrack(index) }
             return
         }
-        performSwitch(quality: session.quality, burnIn: burnInRequest, audio: index, persistQuality: false)
+        performSwitch(quality: heading.quality, burnIn: burnInRequest, audio: index, persistQuality: false)
     }
 
     static func previews(for item: BaseItem, mediaSourceId: String, service: PlaybackService) -> TrickplayPreviews? {
@@ -569,10 +579,23 @@ final class PlaybackController {
     private func performSwitch(quality: QualityPreset, burnIn: Int?, audio: Int?, persistQuality: Bool,
                                then completion: (@MainActor () -> Void)? = nil) {
         guard let session, let service, let engine, let item else { return }
-        if quality == session.quality && burnIn == session.burnInSubtitle && audio == session.audio { return }
+        // Already where the switch under way is going.
+        if let pending = pendingSwitch, quality == pending.quality, burnIn == pending.burnIn, audio == pending.audio { return }
+        if quality == session.quality && burnIn == session.burnInSubtitle && audio == session.audio {
+            // Back to what plays while a switch away from it is under way: the switch is given up.
+            if pendingSwitch != nil {
+                switchTask?.cancel()
+                pendingSwitch = nil
+                isSwitching = false
+            }
+            return
+        }
+        // A quality the user picked stays their choice when a later pick (a track) replaces its switch.
+        let persist = persistQuality || (pendingSwitch?.persistQuality == true && pendingSwitch?.quality == quality)
         switchTask?.cancel()
         isSwitching = true
         switchError = nil
+        pendingSwitch = (quality, burnIn, audio, persist)
         let timeout = switchTimeout
         switchTask = Task { [weak self] in
             guard let self else { return }
@@ -591,8 +614,18 @@ final class PlaybackController {
                                          timelineOffset: stream.timelineOffset,
                                          audioTrack: stream.playMethod == .directPlay ? audio : nil,
                                          pictureSubtitle: self.embeddedPicture(self.selectedSubtitle, stream.playMethod))
-                try await withTimeout(timeout) { try await engine.switchSource(source, startAt: start) }
-                try Task.checkCancellation()
+                // The engine can finish in the moment the switch is given up or replaced. The new stream
+                // then plays, so it is the session all the same (the next switch retires it).
+                let landed = Landed()
+                do {
+                    try await withTimeout(timeout) {
+                        try await engine.switchSource(source, startAt: start)
+                        landed.value = true
+                    }
+                } catch is CancellationError where landed.value {
+                }
+                // Given up or replaced meanwhile: the spinner and the preference are not this switch's.
+                let current = !Task.isCancelled
                 guard self.engine === engine, var old = self.session else { return }
                 unused = nil
 
@@ -611,18 +644,23 @@ final class PlaybackController {
                     if let oldEncoding { try? await service.endEncoding(playSessionId: oldEncoding) }
                     try? await service.reportStart(startNew)
                 }
-                if persistQuality { self.preferences.setPreferredQualityId(quality.id, server: service.serverURL) }
-                self.isSwitching = false
+                if persist && current { self.preferences.setPreferredQualityId(quality.id, server: service.serverURL) }
+                if current {
+                    self.pendingSwitch = nil
+                    self.isSwitching = false
+                }
                 self.applySubtitleSource()
                 completion?()
-            } catch is CancellationError {
-                // A newer switch replaced this one; it owns the spinner.
+            } catch where error is CancellationError || Task.isCancelled {
+                // Given up, or a newer switch or a restart replaced this one and owns the spinner. Whatever
+                // the engine failed with after that is not news.
             } catch where Self.isTimeout(error) && self.engine === engine {
                 // The new stream couldn't catch up with the playing one (a busy server). Switch the
                 // way a seek works instead: a short wait, and the server only encodes one stream.
                 PlayerLog.engine("Controller: \(quality.label) didn't catch up in time; restarting at it from here")
-                self.restart(quality: quality, burnIn: burnIn, audio: audio, persistQuality: persistQuality)
+                self.restart(quality: quality, burnIn: burnIn, audio: audio, persistQuality: persist)
             } catch {
+                self.pendingSwitch = nil
                 self.isSwitching = false
                 self.selectedAudio = session.audio
                 self.switchError = audio != session.audio ? "Couldn't switch the audio track."
@@ -650,6 +688,7 @@ final class PlaybackController {
         let carry = Carryover(burnIn: burnIn, subtitle: selectedSubtitle, audio: audio, paused: !wantsToPlay)
         let position = self.position
         if persistQuality { preferences.setPreferredQualityId(quality.id, server: service.serverURL) }
+        switchTask?.cancel()   // the switch under way was for the stream that stops here
         stopEngine(report: true)
         status = .loading
         startUITimer()
@@ -727,7 +766,7 @@ final class PlaybackController {
     }
 
     private func showSubtitle(_ index: Int?) {
-        guard let session else { return }
+        guard let session, let heading else { return }
         selectedSubtitle = index
         let fromFile = session.playMethod == .directPlay && subtitleOptions.first { $0.id == index }?.isExternal == false
         if let index, pictureFileMissing.contains(index), !fromFile {
@@ -735,12 +774,12 @@ final class PlaybackController {
             engine?.selectEmbeddedSubtitle(trackId: nil)
             engine?.setExternalSubtitles(nil)
             drawnPictureFile = nil
-            performSwitch(quality: session.quality, burnIn: index, audio: selectedAudio, persistQuality: false)
+            performSwitch(quality: heading.quality, burnIn: index, audio: selectedAudio, persistQuality: false)
             return
         }
-        if session.burnInSubtitle != nil {
-            // Leaving burn-in: back to the delivery the quality allows, then show the new track.
-            performSwitch(quality: session.quality, burnIn: nil, audio: selectedAudio, persistQuality: false)
+        if heading.burnIn != nil {
+            // Leaving burn-in (also one still on its way): back to the delivery the quality allows, then show the new track.
+            performSwitch(quality: heading.quality, burnIn: nil, audio: selectedAudio, persistQuality: false)
         }
         applySubtitleSource()
     }
@@ -826,7 +865,10 @@ final class PlaybackController {
                 // A restart, not a seamless switch: a stream that burns subtitles in rarely catches
                 // up with the playing one (about 35 s on a 4K remux, against 15 s this way).
                 if self.selectedSubtitle == index, let session = self.session {
-                    self.restart(quality: session.quality, burnIn: index, audio: self.selectedAudio, persistQuality: false)
+                    // A quality picked meanwhile, its switch still under way, is where the restart goes.
+                    let pending = self.pendingSwitch
+                    self.restart(quality: pending?.quality ?? session.quality, burnIn: index, audio: self.selectedAudio,
+                                 persistQuality: pending?.persistQuality ?? false)
                 }
             }
         }
@@ -1026,4 +1068,9 @@ func withTimeout<T: Sendable>(_ seconds: TimeInterval, _ operation: @escaping @S
         group.cancelAll()
         return result
     }
+}
+
+/// Whether the engine finished a switch, set from the task that waits for it.
+private final class Landed: @unchecked Sendable {
+    var value = false
 }

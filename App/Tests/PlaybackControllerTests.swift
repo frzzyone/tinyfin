@@ -375,6 +375,150 @@ final class PlaybackControllerTests: XCTestCase {
     /// When the new stream can't catch up with the playing one (a busy server), the switch is
     /// made the way a seek is: the old stream stops and the new quality starts from the same
     /// position, keeping the subtitle and the pause.
+    // MARK: Picks made while a switch is under way
+
+    func testPickingThePlayingQualityAgainGivesUpTheSwitch() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.5
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let under = await eventually { engine.switches.count == 1 }
+        XCTAssertTrue(under)
+        controller.selectQuality(.original)
+        XCTAssertFalse(controller.isSwitching, "given up at once")
+        let ended = await eventually { service.recorded.contains("endEncoding:ps2") }
+        XCTAssertTrue(ended, "the stream nobody watches is not encoded on: \(service.recorded)")
+        try? await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(controller.session?.quality, .original)
+        XCTAssertEqual(controller.session?.playSessionId, "ps1")
+        XCTAssertFalse(controller.isSwitching)
+        XCTAssertNil(controller.switchError)
+        XCTAssertNil(prefs.preferredQualityId(server: service.serverURL))
+        XCTAssertFalse(service.recorded.contains { $0.hasPrefix("stopped:ps1") }, "\(service.recorded)")
+        // And the quality can be picked again afterwards.
+        engine.switchDelay = 0
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let switched = await eventually { controller.session?.quality.id == "720p-4" && !controller.isSwitching }
+        XCTAssertTrue(switched)
+    }
+
+    func testAnAudioTrackPickedDuringAQualitySwitchKeepsTheQuality() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.3
+        controller.selectQuality(QualityPreset.with(id: "480p-1.5")!)
+        controller.selectAudio(5)
+        let both = await eventually { controller.session?.quality.id == "480p-1.5" && controller.session?.audio == 5 && !controller.isSwitching }
+        XCTAssertTrue(both, "\(String(describing: controller.session))")
+        XCTAssertEqual(service.resolveCalls.last?.0.id, "480p-1.5")
+        XCTAssertEqual(service.audioRequests.last, 5)
+        XCTAssertEqual(prefs.preferredQualityId(server: service.serverURL), "480p-1.5", "the quality was the user's pick")
+    }
+
+    func testAnAudioTrackPickedDuringAQualitySwitchOfAFilePlayedAsItIs() async {
+        let (controller, service, engine) = await started()
+        engine.switchDelay = 0.3
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        controller.selectAudio(5)
+        let both = await eventually { controller.session?.quality.id == "720p-4" && controller.session?.audio == 5 && !controller.isSwitching }
+        XCTAssertTrue(both, "\(String(describing: controller.session))")
+        XCTAssertEqual(service.audioRequests.last, 5, "the new stream carries the track picked")
+    }
+
+    func testAQualityPickedDuringAnAudioSwitchKeepsTheTrack() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.3
+        controller.selectAudio(5)
+        controller.selectQuality(QualityPreset.with(id: "480p-1.5")!)
+        let both = await eventually { controller.session?.quality.id == "480p-1.5" && controller.session?.audio == 5 && !controller.isSwitching }
+        XCTAssertTrue(both, "\(String(describing: controller.session))")
+        XCTAssertEqual(prefs.preferredQualityId(server: service.serverURL), "480p-1.5")
+    }
+
+    func testSubtitlesOffDuringABurnInSwitchGivesItUp() async {
+        let (controller, service, first) = await started(method: .transcode)
+        await first.send(.state(.playing))
+        // The server has no copy of track 3 to draw: burnt in (a restart), then taken off again.
+        controller.selectSubtitle(3)
+        let burned = await eventually { controller.session?.burnInSubtitle == 3 }
+        XCTAssertTrue(burned)
+        controller.selectSubtitle(nil)
+        let removed = await eventually { controller.session?.burnInSubtitle == nil && !controller.isSwitching }
+        XCTAssertTrue(removed)
+        // Picked again (a switch this time), and Off before it lands.
+        let engine = engines.last!
+        engine.switchDelay = 0.4
+        let asked = service.resolveCalls.count
+        controller.selectSubtitle(3)
+        let under = await eventually { engine.switches.count >= 2 && service.resolveCalls.count == asked + 1 }
+        XCTAssertTrue(under, "\(engine.switches.count) \(service.resolveCalls.count)")
+        XCTAssertTrue(controller.isSwitching)
+        controller.selectSubtitle(nil)
+        XCTAssertFalse(controller.isSwitching, "given up at once")
+        try? await Task.sleep(for: .milliseconds(800))
+        XCTAssertNil(controller.session?.burnInSubtitle, "Off stays off")
+        XCTAssertNil(controller.selectedSubtitle)
+        controller.stop()
+    }
+
+    /// A picture track the server turns out to have no copy of is burnt in by a restart. A quality
+    /// picked while the app was still asking for the copy is where that restart goes.
+    func testAQualityPickedWhileAPictureTrackIsAskedForIsKeptWhenItIsBurntIn() async {
+        let (controller, service, first) = await started(method: .transcode)
+        await first.send(.state(.playing))
+        service.supDelay = 0.3
+        first.switchDelay = 3
+        controller.selectSubtitle(3)
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let burned = await eventually(3) { controller.session?.burnInSubtitle == 3 && self.engines.count == 2 }
+        XCTAssertTrue(burned, "\(String(describing: controller.session))")
+        XCTAssertEqual(controller.session?.quality.id, "720p-4", "the quality picked meanwhile")
+        XCTAssertEqual(prefs.preferredQualityId(server: service.serverURL), "720p-4")
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(controller.switchError, "the switch the restart replaced says nothing")
+        XCTAssertFalse(controller.isSwitching)
+        controller.stop()
+    }
+
+    /// The engine can finish a switch in the moment it is given up: what plays is then the session.
+    func testASwitchGivenUpJustAsItLandsIsTheSession() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.3
+        engine.switchLandsAnyway = true
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let under = await eventually { engine.switches.count == 1 }
+        XCTAssertTrue(under)
+        controller.selectQuality(.original)
+        XCTAssertFalse(controller.isSwitching)
+        let landed = await eventually { controller.session?.playSessionId == "ps2" }
+        XCTAssertTrue(landed, "the engine plays the new stream, so it is the session")
+        XCTAssertEqual(controller.session?.quality.id, "720p-4")
+        XCTAssertFalse(controller.isSwitching)
+        let retired = await eventually { service.recorded.contains("endEncoding:ps1") && service.recorded.contains("start:ps2") }
+        XCTAssertTrue(retired, "\(service.recorded)")
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(service.recorded.contains("endEncoding:ps2"), "the stream that plays is not ended: \(service.recorded)")
+        XCTAssertNil(prefs.preferredQualityId(server: service.serverURL), "given up: not the user's choice")
+    }
+
+    /// The same when another pick replaced it: the stream that landed is retired by the next one.
+    func testASwitchReplacedJustAsItLandsIsRetiredByTheNextOne() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.3
+        engine.switchLandsAnyway = true
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let under = await eventually { engine.switches.count == 1 }
+        XCTAssertTrue(under)
+        controller.selectQuality(QualityPreset.with(id: "480p-1.5")!)
+        XCTAssertTrue(controller.isSwitching)
+        let switched = await eventually(3) { controller.session?.quality.id == "480p-1.5" && !controller.isSwitching }
+        XCTAssertTrue(switched, "\(String(describing: controller.session))")
+        let retired = await eventually {
+            service.recorded.contains("endEncoding:ps1") && service.recorded.contains("endEncoding:ps2")
+                && service.recorded.contains("start:ps3")
+        }
+        XCTAssertTrue(retired, "\(service.recorded)")
+        XCTAssertEqual(prefs.preferredQualityId(server: service.serverURL), "480p-1.5")
+    }
+
     func testSlowSwitchRestartsAtTheNewQuality() async {
         let (controller, service, engine) = await started(movie(defaultSubtitle: 2), method: .transcode)
         controller.switchTimeout = 0.2

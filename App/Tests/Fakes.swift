@@ -28,6 +28,8 @@ final class FakeEngine: PlaybackEngine, @unchecked Sendable {
     var prepareError: Error?
     var switchError: Error?
     var switchDelay: TimeInterval = 0
+    /// The switch finishes even when it is cancelled meanwhile.
+    var switchLandsAnyway = false
     var prepareDelay: TimeInterval = 0
 
     func prepare(source: MediaSource, startAt: Double) async throws {
@@ -51,7 +53,15 @@ final class FakeEngine: PlaybackEngine, @unchecked Sendable {
 
     func switchSource(_ source: MediaSource, startAt: Double) async throws {
         switches.append((source, startAt))
-        if switchDelay > 0 { try await Task.sleep(nanoseconds: UInt64(switchDelay * 1_000_000_000)) }
+        if switchDelay > 0, switchLandsAnyway {
+            // Like the real engine once the new stream has taken over: giving the switch up comes too late.
+            let delay = switchDelay
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { done.resume() }
+            }
+        } else if switchDelay > 0 {
+            try await Task.sleep(nanoseconds: UInt64(switchDelay * 1_000_000_000))
+        }
         if let switchError { throw switchError }
     }
 
@@ -127,8 +137,11 @@ final class FakeService: PlaybackService, @unchecked Sendable {
 
     /// The server's extracted copy of a picture track; nil: it hasn't extracted it.
     var sup: Data?
+    /// How long the server takes to answer for a picture track (it gives up after a wait when it has no copy).
+    var supDelay: TimeInterval = 0
     func pictureSubtitleData(itemId: String, mediaSourceId: String, streamIndex: Int, wait: TimeInterval) async throws -> Data {
         record("sup:\(streamIndex)")
+        if supDelay > 0 { try await Task.sleep(nanoseconds: UInt64(supDelay * 1_000_000_000)) }
         guard let sup else { throw URLError(.timedOut) }
         return sup
     }
