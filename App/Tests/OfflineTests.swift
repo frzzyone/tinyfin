@@ -259,4 +259,77 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(third.shown, ["short-2"], "which the next launch shows")
         XCTAssertEqual(third.after, ["short-2"])
     }
+
+    // MARK: Kept for the next launch's first look only (Mac, Apple TV)
+
+    func makeKeeper() -> CachedLibrary {
+        CachedLibrary(base: service, folder: CachedLibrary.folder(server: URL(string: "http://home.test")!, userId: "u", root: root),
+                      reachability: reachability, downloaded: { [] }, fallsBack: false)
+    }
+
+    func testALibraryThatOnlyKeepsAnswersNeverServesThemInPlaceOfTheServer() async throws {
+        let library = makeKeeper()
+        service.resume = [item("finch")]
+        _ = try await library.resumeItems()
+        // The next launch, before the server has answered: what was kept.
+        let kept = try await makeKeeper().saved.resumeItems()
+        XCTAssertEqual(kept.map(\.id), ["finch"])
+
+        // The server gone: its failure, as before; not the kept answer, and nothing is said to be offline.
+        service.errors = ["resume"]
+        do {
+            _ = try await library.resumeItems()
+            XCTFail("the server's failure is shown")
+        } catch {
+            XCTAssertEqual(describe(error), describe(JellyfinError.network("resume failed")))
+        }
+        XCTAssertFalse(reachability.isOffline)
+
+        // And it asks the server whatever the reachability says.
+        service.errors = []
+        service.resume = [item("dune")]
+        reachability.unreachable()
+        let fresh = try await library.resumeItems()
+        XCTAssertEqual(fresh.map(\.id), ["dune"])
+    }
+
+    func testHomeShowsWhatWasKeptThenTheServersAnswer() async throws {
+        service.resume = [item("finch"), item("dune")]
+        let first = makeKeeper()
+        await HomeModel(service: first, saved: first.saved).load()
+
+        // The next launch: the server is slow, then has moved on.
+        service.resume = [item("arrival")]
+        let second = makeKeeper()
+        let home = HomeModel(service: second, saved: second.saved)
+        let asked = service.asked.count
+        await home.showSaved()
+        XCTAssertEqual(home.hero?.id, "finch", "on screen before the server is asked")
+        XCTAssertEqual(service.asked.count, asked, "nothing asked yet")
+        await home.load()
+        XCTAssertEqual(home.hero?.id, "arrival")
+        XCTAssertNil(home.heroError)
+    }
+
+    func testAServerThatCannotBeReachedIsSaidAfterTheKeptHome() async throws {
+        service.resume = [item("finch"), item("dune")]
+        let first = makeKeeper()
+        await HomeModel(service: first, saved: first.saved).load()
+
+        let second = makeKeeper()
+        let home = HomeModel(service: second, saved: second.saved)
+        service.errors = ["resume", "nextUp", "latest", "items", "genres"]
+        await home.showSaved()
+        XCTAssertEqual(home.hero?.id, "finch")
+        await home.load()
+        XCTAssertNil(home.hero, "last time's hero does not stand in for a server that can't be reached")
+        XCTAssertNotNil(home.heroError)
+        XCTAssertFalse(home.isLoading)
+
+        // Try again, the server back: Home as usual.
+        service.errors = []
+        await home.load()
+        XCTAssertEqual(home.hero?.id, "finch")
+        XCTAssertNil(home.heroError)
+    }
 }

@@ -132,8 +132,11 @@ struct BrowserView: View {
         }
         let loader = Loader { try await client.libraries() }
         libraries = loader
-        let rowsModel = HomeModel(service: client)
+        // Last time's Home shows at once, before the server is asked anything.
+        let kept = model.homeLibrary
+        let rowsModel = kept.map { HomeModel(service: $0, saved: $0.saved) } ?? HomeModel(service: client)
         home = rowsModel
+        await rowsModel.showSaved()
         async let libs: Void = loader.load()
         async let rows: Void = rowsModel.load()
         async let queue: Void = actions.refresh()

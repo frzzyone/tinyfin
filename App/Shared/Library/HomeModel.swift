@@ -116,6 +116,8 @@ final class HomeModel {
     @ObservationIgnored private let saved: LibraryService?
     /// The shuffled rows showing last time's picks (`showSaved`), until the first `load()` has asked for each.
     @ObservationIgnored private var keptPicks: Set<String> = []
+    /// The hero on screen is last time's (`showSaved()`), until the server has answered for it.
+    @ObservationIgnored private var heroIsSaved = false
 
     static let continueID = "continue", nextUpID = "nextUp", latestID = "latest", genreID = "genre"
 
@@ -229,6 +231,7 @@ final class HomeModel {
                 hero = newest
             }
         }
+        heroIsSaved = hero != nil
         for row in rows where row.id != Self.continueID {
             if let fetched = try? await fetch(rowID: row.id, ask: saved) {
                 set(row.id, items: fetched.0, subtitle: fetched.1)
@@ -248,10 +251,14 @@ final class HomeModel {
         do {
             let items = try await service.resumeItems()
             hero = items.first
+            heroIsSaved = false
             heroError = nil
             set(Self.continueID, items: Array(items.dropFirst()))
         } catch is CancellationError {
         } catch {
+            // Last time's hero does not stand in for a server that can't be reached: its error shows.
+            if heroIsSaved { hero = nil }
+            heroIsSaved = false
             heroError = describe(error)
             set(Self.continueID, error: describe(error))
         }

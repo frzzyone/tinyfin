@@ -20,20 +20,24 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     let downloaded: @MainActor () -> [BaseItem]
     /// Read only what was saved: no server call, no reachability change.
     private let savedOnly: Bool
+    /// False on the Mac and Apple TV: answers are kept for the next launch's first look (`saved`), and never
+    /// stand in for a server that can't be reached. That is an error there, as before.
+    private let fallsBack: Bool
 
     init(base: LibraryService, folder: URL, reachability: ServerReachability,
-         downloaded: @escaping @MainActor () -> [BaseItem], savedOnly: Bool = false) {
+         downloaded: @escaping @MainActor () -> [BaseItem], savedOnly: Bool = false, fallsBack: Bool = true) {
         self.base = base
         self.folder = folder
         self.reachability = reachability
         self.downloaded = downloaded
         self.savedOnly = savedOnly
+        self.fallsBack = fallsBack
     }
 
     /// The same saved answers, on their own: what the phone saved last time, without asking
     /// the server or saying anything about it.
     var saved: CachedLibrary {
-        CachedLibrary(base: base, folder: folder, reachability: reachability, downloaded: downloaded, savedOnly: true)
+        CachedLibrary(base: base, folder: folder, reachability: reachability, downloaded: downloaded, savedOnly: true, fallsBack: fallsBack)
     }
 
     /// Under Caches: iOS may empty it, which loses only offline pages, never downloads.
@@ -99,16 +103,19 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     /// Online: ask the server and save its answer. Offline, or when the server can't be reached:
     /// the saved answer. A server error (a 500) is shown as it is.
     private func cached<T: Codable & Sendable>(_ key: String, _ call: () async throws -> T) async throws -> T {
-        if !savedOnly, await !reachability.isOffline {
-            do {
-                let value = try await call()
-                if let data = try? JSONEncoder().encode(value) {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try? data.write(to: file(key), options: .atomic)
+        if !savedOnly {
+            let offline = fallsBack ? await reachability.isOffline : false
+            if !offline {
+                do {
+                    let value = try await call()
+                    if let data = try? JSONEncoder().encode(value) {
+                        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try? data.write(to: file(key), options: .atomic)
+                    }
+                    return value
+                } catch where fallsBack && Self.isNetwork(error) {
+                    await reachability.unreachable()
                 }
-                return value
-            } catch where Self.isNetwork(error) {
-                await reachability.unreachable()
             }
         }
         guard let data = try? Data(contentsOf: file(key)), let saved = try? JSONDecoder().decode(T.self, from: data) else {

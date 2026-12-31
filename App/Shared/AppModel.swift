@@ -26,6 +26,10 @@ final class AppModel {
     @ObservationIgnored private var cache: (client: JellyfinClient, library: CachedLibrary)?
     #endif
 
+    #if !os(iOS)
+    @ObservationIgnored private var homeCache: (client: JellyfinClient, library: CachedLibrary)?
+    #endif
+
     init() {
         // Artwork: Jellyfin sends tagged images as immutable for a year, but the default cache
         // (a few MB) has dropped a row's posters by the time it scrolls back.
@@ -117,6 +121,20 @@ final class AppModel {
         #endif
     }
 
+    #if !os(iOS)
+    /// On the Mac and Apple TV, what Home loads through: the server, with each answer kept so the next
+    /// launch can show Home at once (`HomeModel.showSaved()`). The kept answers never stand in for the
+    /// server: when it can't be reached that is an error, as before.
+    var homeLibrary: CachedLibrary? {
+        guard let client, let userId = client.userId else { return nil }
+        if let homeCache, homeCache.client === client { return homeCache.library }
+        let library = CachedLibrary(base: client, folder: CachedLibrary.folder(server: client.baseURL, userId: userId),
+                                    reachability: ServerReachability(), downloaded: { [] }, fallsBack: false)
+        homeCache = (client, library)
+        return library
+    }
+    #endif
+
     #if os(iOS)
     /// Offline, a film or episode that isn't on the phone, or a series with none of its episodes
     /// on it: cards dim it as Not downloaded.
@@ -201,8 +219,8 @@ final class AppModel {
     func signOut() async {
         #if os(iOS)
         await downloads.signOut()
-        CachedLibrary.clear()
         #endif
+        CachedLibrary.clear()
         await session.signOut()
     }
 }

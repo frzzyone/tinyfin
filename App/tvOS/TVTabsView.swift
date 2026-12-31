@@ -56,8 +56,11 @@ struct TVTabsView: View {
         .onOpenURL(perform: open)
         .task {
             guard home == nil, let client = model.client else { return }
-            let home = HomeModel(service: client)
+            // Last time's Home shows at once, before the server is asked anything.
+            let kept = model.homeLibrary
+            let home = kept.map { HomeModel(service: $0, saved: $0.saved) } ?? HomeModel(service: client)
             self.home = home
+            await home.showSaved()
             async let libs: Void = loadLibraries()
             await home.load()
             await libs
