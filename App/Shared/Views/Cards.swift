@@ -8,7 +8,15 @@ struct Artwork: View {
     let toneID: String
     /// Shown when `url` can't be loaded: offline, the smaller picture a card already saved.
     var fallback: URL?
-    @State private var image: Image?
+    @State private var loaded: CGImage?
+
+    /// A picture already in memory, drawn in the very first frame, before the task has run.
+    private var picture: CGImage? {
+        if let loaded { return loaded }
+        if let url, let stored = ArtworkStore.shared.ready(url) { return stored }
+        if let fallback, let stored = ArtworkStore.shared.ready(fallback) { return stored }
+        return nil
+    }
 
     var body: some View {
         // The colour is flexible, so the frame decides the size and the image fills it; an image
@@ -22,24 +30,17 @@ struct Artwork: View {
                     .padding(10)
             }
             .overlay {
-                image?.resizable().scaledToFill()
+                if let picture {
+                    Image(decorative: picture, scale: 1).resizable().scaledToFill()
+                }
             }
             .clipped()
-            // Not AsyncImage: iOS asks the server again even for a saved image, so offline the
-            // poster was lost. An artwork URL carries the image's tag, so a saved copy is never stale.
             .task(id: url) {
-                image = nil
-                for url in [url, fallback].compactMap({ $0 }) where image == nil && !Task.isCancelled { image = await Self.load(url) }
+                loaded = nil
+                for candidate in [url, fallback].compactMap({ $0 }) where loaded == nil && !Task.isCancelled {
+                    loaded = await ArtworkStore.shared.load(candidate)
+                }
             }
-    }
-
-    private static func load(_ url: URL) async -> Image? {
-        guard let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)) else { return nil }
-        #if os(macOS)
-        return NSImage(data: data).map(Image.init(nsImage:))
-        #else
-        return UIImage(data: data).map(Image.init(uiImage:))
-        #endif
     }
 }
 
