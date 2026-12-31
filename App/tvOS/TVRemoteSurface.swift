@@ -12,6 +12,10 @@ enum RemoteCommand: Equatable {
     /// Horizontal travel so far, as a fraction of the screen's width.
     case panChanged(Double)
     case panEnded
+    /// An arrow held down (`HoldScrub`): move by this many seconds of film, back when negative; sent every tick.
+    case holdMoved(Double)
+    /// The held arrow was let go, after at least one `holdMoved`.
+    case holdEnded
 }
 
 /// The picture, full screen, and the one focusable thing on it while the player has no panel up:
@@ -93,6 +97,7 @@ struct TVRemoteSurface: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             GCController.controllers().forEach { window == nil ? detach($0) : attach($0) }
+            if window == nil { endHold() }
         }
 
         // Only full gamepads: the Siri Remote is a micro gamepad, and its presses already arrive.
@@ -143,6 +148,38 @@ struct TVRemoteSurface: UIViewRepresentable {
             onCommand(command)
         }
 
+        /// The left or right arrow that is down, since when, and whether it has moved the film yet.
+        private var hold: (command: RemoteCommand, since: Date, moved: Bool)?
+        private var holdTimer: Timer?
+
+        /// Any press ends the hold before it; left and right start one.
+        private func beginHold(_ command: RemoteCommand) {
+            endHold()
+            guard command == .left || command == .right else { return }
+            hold = (command, Date(), false)
+            // Scheduled on the main run loop, so it fires on the main thread.
+            holdTimer = Timer.scheduledTimer(withTimeInterval: HoldScrub.tick, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.holdTick() }
+            }
+        }
+
+        private func holdTick() {
+            // A panel or the end screen took the focus while the arrow was down: the hold is over.
+            guard let hold, isFocused else { return endHold() }
+            let held = Date().timeIntervalSince(hold.since) - HoldScrub.delay
+            guard held >= 0 else { return }
+            self.hold?.moved = true
+            onCommand(.holdMoved(HoldScrub.step(held: held, forward: hold.command == .right)))
+        }
+
+        private func endHold() {
+            holdTimer?.invalidate()
+            holdTimer = nil
+            let moved = hold?.moved == true
+            hold = nil
+            if moved { onCommand(.holdEnded) }
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             CATransaction.begin()
@@ -184,16 +221,21 @@ struct TVRemoteSurface: UIViewRepresentable {
         // Handled presses never reach super, so Back doesn't also dismiss the screen behind our back.
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             let unhandled = presses.filter { command($0.type) == nil }
-            presses.compactMap { command($0.type) }.forEach { deliver($0, fromGamepad: false) }
+            presses.compactMap { command($0.type) }.forEach {
+                deliver($0, fromGamepad: false)
+                beginHold($0)
+            }
             if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
         }
 
         override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if let hold, presses.contains(where: { command($0.type) == hold.command }) { endHold() }
             let unhandled = presses.filter { command($0.type) == nil }
             if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
         }
 
         override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if let hold, presses.contains(where: { command($0.type) == hold.command }) { endHold() }
             let unhandled = presses.filter { command($0.type) == nil }
             if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
         }

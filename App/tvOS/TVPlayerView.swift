@@ -5,7 +5,7 @@ import PlayerCore
 import SwiftUI
 
 /// The full-screen player, driven by the remote. Click or Play/Pause toggles; clicking left or
-/// right skips 10 s back or 30 s on; a swipe scrubs (a click commits, Back cancels); swiping or
+/// right skips 10 s back or 30 s on; held, it keeps moving until let go; a swipe scrubs (a click commits, Back cancels); swiping or
 /// clicking down (or a controller's d-pad down or Y) opens the panel (Info, Subtitles, Quality,
 /// Audio); a controller's L1/R1 step through chapters; Back closes the panel, then the player.
 struct TVPlayerView: View {
@@ -14,6 +14,8 @@ struct TVPlayerView: View {
     let onClose: () -> Void
     @State private var transportUntil = Date().addingTimeInterval(4)
     @State private var scrub: (start: Double, target: Double)?
+    /// The scrub on screen was started by holding an arrow: letting go plays from its target.
+    @State private var holdScrubs = false
     @State private var panel: PanelTab?
     @FocusState private var focus: PanelTab?
     /// The end screen's or the error screen's first button, which takes the remote while one of them is up.
@@ -166,6 +168,7 @@ struct TVPlayerView: View {
         case .menu:
             if scrub != nil {
                 scrub = nil
+                holdScrubs = false
                 showTransport()
             } else {
                 onClose()
@@ -181,11 +184,26 @@ struct TVPlayerView: View {
         case .panEnded:
             // The next swipe carries on from here; a click commits, Back cancels.
             if let target = scrub?.target { scrub = (target, target) }
+        case .holdMoved(let seconds):
+            // An arrow held down moves through the film, and letting go plays from there. With a swipe's scrub
+            // already up, it only moves that scrub's target: a click commits it, as before.
+            guard player.duration > 0 else { return }
+            if scrub == nil {
+                scrub = (player.currentTime, player.currentTime)
+                holdScrubs = true
+            }
+            if let current = scrub { scrub?.target = min(max(0, current.target + seconds), player.duration) }
+            showTransport()
+        case .holdEnded:
+            if holdScrubs, let target = scrub?.target { commit(target) }
+            holdScrubs = false
+            showTransport()
         }
     }
 
     private func commit(_ target: Double) {
         scrub = nil
+        holdScrubs = false
         Task { await player.seek(to: target) }
     }
 
@@ -206,6 +224,12 @@ struct TVPlayerView: View {
     }
 
     // MARK: Transport
+
+    /// What the remote does now, under the progress bar.
+    private var hint: String {
+        if scrub == nil { return "click ◀ −10 s · click ▶ +30 s · hold or swipe to scrub · ▼ subtitles, audio, quality" }
+        return holdScrubs ? "let go to play from here" : "click to jump here · Back to cancel"
+    }
 
     private var transport: some View {
         let time = scrub?.target ?? player.currentTime
@@ -244,7 +268,7 @@ struct TVPlayerView: View {
             HStack {
                 Text(TimeFormat.clock(time))
                 Spacer()
-                Text(scrub != nil ? "click to jump here · Back to cancel" : "click ◀ −10 s · click ▶ +30 s · swipe to scrub · ▼ subtitles, audio, quality")
+                Text(hint)
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
                 Text("−" + TimeFormat.clock(max(0, player.duration - time)))

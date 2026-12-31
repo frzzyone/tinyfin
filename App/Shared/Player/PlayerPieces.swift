@@ -328,3 +328,26 @@ enum SwipeScrub {
         return min(max(0, start + fraction * span), max(duration, 0))
     }
 }
+
+/// Holding the Apple TV remote's left or right arrow: the click skips at once; held past `delay` the film moves
+/// until the arrow is let go, faster the longer it is held, so a short hold is fine and a long one crosses an
+/// hour in about ten seconds.
+enum HoldScrub {
+    /// Held this long, it is a hold. A click, even a slow one, is shorter.
+    static let delay: Double = 0.5
+    /// How often the film moves while held.
+    static let tick: Double = 0.1
+
+    /// Seconds of film per second of holding, `held` seconds after the film started to move.
+    static func rate(held: Double) -> Double {
+        if held < 1.5 { return 30 }
+        if held < 3 { return 90 }
+        if held < 5 { return 240 }
+        return 600
+    }
+
+    /// How far one tick moves the film: back when not `forward`.
+    static func step(held: Double, forward: Bool) -> Double {
+        rate(held: held) * tick * (forward ? 1 : -1)
+    }
+}

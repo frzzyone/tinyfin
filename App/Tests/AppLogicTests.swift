@@ -75,6 +75,24 @@ final class AppLogicTests: XCTestCase {
         XCTAssertEqual(SwipeScrub.target(start: 2990, fraction: 1, duration: 3000), 3000, "not past the end")
     }
 
+    func testHoldScrub() {
+        XCTAssertEqual(HoldScrub.rate(held: 0), 30)
+        XCTAssertEqual(HoldScrub.rate(held: 1.4), 30)
+        XCTAssertEqual(HoldScrub.rate(held: 1.5), 90, "faster the longer it is held")
+        XCTAssertEqual(HoldScrub.rate(held: 3), 240)
+        XCTAssertEqual(HoldScrub.rate(held: 5), 600)
+        XCTAssertEqual(HoldScrub.rate(held: 60), 600, "and no faster than ten minutes a second")
+        XCTAssertEqual(HoldScrub.step(held: 0, forward: true), 3, accuracy: 0.001, "one tick at the first speed")
+        XCTAssertEqual(HoldScrub.step(held: 2, forward: false), -9, accuracy: 0.001, "back is the same speed")
+        var moved = 0.0, held = 0.0
+        while held < 10 {
+            moved += HoldScrub.step(held: held, forward: true)
+            held += HoldScrub.tick
+        }
+        XCTAssertEqual(moved, 45 + 135 + 480 + 3000, accuracy: 70, "ten seconds held crosses about an hour")
+        XCTAssertGreaterThanOrEqual(HoldScrub.delay, 0.4, "a click, even a slow one, is not a hold")
+    }
+
     func testControlsWaitForAnOpenMenu() {
         XCTAssertTrue(ControlsAutoHide.due(playing: true, scrubbing: false, menuOpen: false, idle: 3))
         XCTAssertFalse(ControlsAutoHide.due(playing: true, scrubbing: false, menuOpen: true, idle: 600), "a menu stays until closed")
