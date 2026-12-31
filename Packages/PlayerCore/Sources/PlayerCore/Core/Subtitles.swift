@@ -50,7 +50,9 @@ public final class SubtitleTrackStore: @unchecked Sendable {
         var index = low - 1
         while index >= 0 && visible.count < 4 {
             let cue = cues[index]
-            if cue.end > time { visible.append(cue) }
+            // Typeset ASS repeats a line on several layers (text, border, shadow), their ends a frame apart:
+            // as plain text it shows once, and the copies don't use up the four lines.
+            if cue.end > time, !visible.contains(where: { $0.text == cue.text }) { visible.append(cue) }
             if time - cue.start > 30 { break }
             index -= 1
         }

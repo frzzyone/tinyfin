@@ -173,6 +173,37 @@ final class SubtitleTests: XCTestCase {
         XCTAssertEqual(store.text(at: 1.5), "a")
         XCTAssertEqual(store.text(at: 5.5), "b")
     }
+
+    /// Typeset ASS puts one line on several layers (the text, its border, its shadow), their ends often a
+    /// frame apart. Plain text has no layers: the line stood on the screen two or three times.
+    func testTheSameLineOnSeveralLayersShowsOnce() {
+        let store = SubtitleTrackStore()
+        store.add(SubtitleCue(start: 1, end: 4, text: "Tokyo"))
+        store.add(SubtitleCue(start: 1, end: 4.04, text: "Tokyo"))
+        store.add(SubtitleCue(start: 1, end: 4.08, text: "Tokyo"))
+        store.add(SubtitleCue(start: 1.5, end: 5, text: "Where are we?"))
+        XCTAssertEqual(store.text(at: 2), "Tokyo\nWhere are we?")
+        XCTAssertEqual(store.text(at: 4.06), "Tokyo\nWhere are we?", "the last layer is still up")
+        XCTAssertEqual(store.text(at: 4.5), "Where are we?")
+    }
+
+    /// At most four lines show. Six layers of two signs used all four, and the line being spoken under
+    /// them, which had started earlier, was not shown at all.
+    func testLayersDoNotCrowdOutTheLineSpokenUnderThem() {
+        let store = SubtitleTrackStore()
+        store.add(SubtitleCue(start: 1, end: 9, text: "We're here."))
+        for end in [6.0, 6.04, 6.08] { store.add(SubtitleCue(start: 2, end: end, text: "TOKYO STATION")) }
+        for end in [6.0, 6.04, 6.08] { store.add(SubtitleCue(start: 3, end: end, text: "Platform 9")) }
+        XCTAssertEqual(store.text(at: 4), "We're here.\nTOKYO STATION\nPlatform 9")
+    }
+
+    /// Different words at the same moment are all shown, as before.
+    func testDifferentLinesAtTheSameMomentAllShow() {
+        let store = SubtitleTrackStore()
+        store.add(SubtitleCue(start: 1, end: 4, text: "No!"))
+        store.add(SubtitleCue(start: 1, end: 4, text: "Yes!"))
+        XCTAssertEqual(store.text(at: 2), "No!\nYes!")
+    }
 }
 
 final class BitstreamTests: XCTestCase {
