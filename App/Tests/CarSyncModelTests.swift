@@ -220,6 +220,8 @@ final class CarSyncModelTests: XCTestCase {
         box.stop()
         let relaunched = CarSyncModel(downloads: downloads, tokens: tokens, defaults: defaults,
                                       account: { [unowned self] in self.account }, candidates: { [] })
+        XCTAssertTrue(relaunched.boxDescription?.hasPrefix("127.0.0.1 · b0b0b0b0") == true,
+                      "the box's line is there before the box is found again: \(relaunched.boxDescription ?? "nil")")
         await relaunched.sync(interactive: true)
         XCTAssertEqual(relaunched.state, .waitingForCar)
         XCTAssertEqual(relaunched.titleState(downloads.record(hex("finch"))!), .inCar)

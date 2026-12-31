@@ -460,20 +460,18 @@ struct CarSection: View {
             switch car.state {
             case .none:
                 EmptyView()
-            case .searching, .syncing:
-                HStack(spacing: 8) {
-                    ProgressView()
-                    line(car.busyHeadline)
-                }
+            case .searching:
+                CarStatusView(headline: car.busyHeadline, detail: CarStatusView.waitingDetail, busy: true)
+            case .syncing:
+                CarStatusView(headline: car.busyHeadline, detail: free, busy: true)
             case .waitingForCar:
-                line("Waiting for the car", detail: "Downloads go to the car when it's on and this iPhone is open, or from your Sync to Car shortcut.")
+                CarStatusView(headline: "Waiting for the car", detail: CarStatusView.waitingDetail)
             case .ready:
-                line(car.readyHeadline, detail: free)
+                CarStatusView(headline: car.readyHeadline, detail: free)
             case .full:
-                line("Car box is full", detail: free)
+                CarStatusView(headline: "Car box is full", detail: free)
             case .failed(let reason):
-                line(reason)
-                button("Try Again") { Task { await car.sync(interactive: true) } }
+                CarStatusView(headline: reason) { Task { await car.sync(interactive: true) } }
             case let .needsPairing(pairing, problem):
                 if pairing {
                     line("Enter the code shown on the car screen")
@@ -499,16 +497,19 @@ struct CarSection: View {
                      detail: "They're no longer downloaded on this iPhone.")
                 button("Remove from car") { Task { await car.sync(interactive: true, confirmRemoval: true) } }
             }
-            if let answer = car.lastAnswer {
-                Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")
-                    .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
-            }
             if car.isPaired {
                 Text("To sync without opening Tinyfin: Shortcuts → Automation → CarPlay connects → Wait 45 s → Sync to Car.")
                     .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
             }
             if let box = car.boxDescription {
                 Text("Car box: \(box)").scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            }
+            if let answer = car.lastAnswer {
+                Text("Last answer from the car: \(answer.text) · \(answer.at.formatted(date: .omitted, time: .shortened))")
+                    .scaledFont(size: 12).foregroundStyle(BrowserStyle.muted)
+            } else if car.isPaired {
+                // Last, and its line is kept, so the first answer moves nothing.
+                Text(" ").scaledFont(size: 12).accessibilityHidden(true)
             }
         }
         .padding(.vertical, 4)

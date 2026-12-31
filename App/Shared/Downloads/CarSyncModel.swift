@@ -406,7 +406,9 @@ final class CarSyncModel {
 
     /// Which box the phone talks to (its address and the start of its id), for car tests.
     var boxDescription: String? {
-        guard let url = boxURL, let id = pairedBoxId else { return nil }
+        // Before the box is found again, the address it last answered at: the line is there from the start.
+        let last = defaults.string(forKey: Key.host).flatMap(URL.init(string:))
+        guard let url = boxURL ?? last, let id = pairedBoxId else { return nil }
         return "\(url.host ?? "?") · \(id.prefix(8))"
     }
 
