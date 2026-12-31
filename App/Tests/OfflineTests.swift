@@ -230,4 +230,33 @@ final class OfflineTests: XCTestCase {
         let resume = try await library.saved.resumeItems()
         XCTAssertEqual(resume.first?.resumePositionSeconds, 600)
     }
+
+    /// Three launches against a server that shuffles: each shows the picks the launch before it fetched,
+    /// and none swaps them while it is open.
+    func testEachLaunchShowsTheShuffledPicksTheLastOneFetched() async {
+        // A day when Home has Short tonight.
+        let start = Date(timeIntervalSince1970: 1_791_800_000)
+        let day = (0...6).first { DiscoveryKind.rotation(day: HomeRules.dayNumber(start) + $0).contains(.shortTonight) }!
+        let now = start.addingTimeInterval(Double(day) * 86_400)
+        var round = 0
+        service.onItems = { query in query.sort == .random && query.years.isEmpty ? [item("short-\(round)", minutes: 90)] : [] }
+        func launch() async -> (shown: [String], after: [String]) {
+            round += 1
+            let library = makeLibrary()
+            let model = HomeModel(service: library, saved: library.saved, now: { now })
+            await model.showSaved()
+            let shown = model.rows.first { $0.id == "shortTonight" }?.items.map(\.id) ?? []
+            await model.load()
+            return (shown, model.rows.first { $0.id == "shortTonight" }?.items.map(\.id) ?? [])
+        }
+        let first = await launch()
+        XCTAssertEqual(first.shown, [], "nothing saved yet")
+        XCTAssertEqual(first.after, ["short-1"])
+        let second = await launch()
+        XCTAssertEqual(second.shown, ["short-1"])
+        XCTAssertEqual(second.after, ["short-1"], "not swapped for the picks this launch fetched")
+        let third = await launch()
+        XCTAssertEqual(third.shown, ["short-2"], "which the next launch shows")
+        XCTAssertEqual(third.after, ["short-2"])
+    }
 }

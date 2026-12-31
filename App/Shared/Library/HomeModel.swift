@@ -114,8 +114,13 @@ final class HomeModel {
     @ObservationIgnored private let offline: @MainActor () -> OfflineHome?
     /// The answers the phone saved last time (the iPhone's `CachedLibrary.saved`).
     @ObservationIgnored private let saved: LibraryService?
+    /// The shuffled rows showing last time's picks (`showSaved`), until the first `load()` has asked for each.
+    @ObservationIgnored private var keptPicks: Set<String> = []
 
     static let continueID = "continue", nextUpID = "nextUp", latestID = "latest", genreID = "genre"
+
+    /// The rows whose items are random picks: asking again gives other titles, not newer ones.
+    static let shuffledRows: Set<String> = [DiscoveryKind.shortTonight.rawValue, DiscoveryKind.decade.rawValue, genreID]
 
     init(service: LibraryService, library: BaseItem? = nil, saved: LibraryService? = nil,
          now: @escaping () -> Date = Date.init,
@@ -200,7 +205,8 @@ final class HomeModel {
     }
 
     /// At launch: what the phone saved last time, on screen before the server has been asked anything.
-    /// `load()` then replaces each row as its fresh answer arrives. Only for Home's first look: not once rows
+    /// `load()` then replaces each row as its fresh answer arrives, except a shuffled row it fills: that
+    /// keeps those picks through that `load()`. Only for Home's first look: not once rows
     /// exist, not for a library tab, not without saved answers.
     /// Always followed by `load()`, which ends the loading this starts.
     func showSaved() async {
@@ -226,6 +232,7 @@ final class HomeModel {
         for row in rows where row.id != Self.continueID {
             if let fetched = try? await fetch(rowID: row.id, ask: saved) {
                 set(row.id, items: fetched.0, subtitle: fetched.1)
+                if Self.shuffledRows.contains(row.id), !fetched.0.isEmpty { keptPicks.insert(row.id) }
             }
         }
     }
@@ -259,14 +266,21 @@ final class HomeModel {
     }
 
     private func load(rowID: String) async {
+        // Last time's picks, on screen since launch, are not swapped for other random ones: the server is asked
+        // all the same (the phone saves the answer for the next launch), and its picks are only taken when it
+        // has none left, or the genre row's genre changed. Once: the next reload shuffles as usual.
+        let kept = keptPicks.remove(rowID) != nil
+        let genreBefore = genreShown
+        func keeps() -> Bool { kept && (rowID != Self.genreID || genreShown == genreBefore) }
         do {
             let (items, subtitle) = try await fetch(rowID: rowID)
+            if keeps(), !items.isEmpty { return }
             set(rowID, items: items, subtitle: subtitle)
         } catch is CancellationError {
         } catch OfflineError.notSaved {
-            set(rowID)   // offline, a row never loaded is left out rather than shown as an error
+            if !keeps() { set(rowID) }   // offline, a row never loaded is left out rather than shown as an error
         } catch {
-            set(rowID, error: describe(error))
+            if !keeps() { set(rowID, error: describe(error)) }
         }
     }
 
@@ -384,6 +398,9 @@ final class HomeModel {
         if rowID == DiscoveryKind.decade.rawValue, let subtitle { rows[index].title = subtitle }
         else if let subtitle, rowID == DiscoveryKind.becauseYouWatched.rawValue { rows[index].title = subtitle.prefix(1).uppercased() + subtitle.dropFirst() }
     }
+
+    /// The genre the genre row shows now.
+    private var genreShown: String? { rows.first { $0.id == Self.genreID }?.genreId }
 
     private func replaceGenres(_ genres: [NameGuidPair], selected: String) {
         guard let index = rows.firstIndex(where: { $0.id == Self.genreID }) else { return }

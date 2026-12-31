@@ -413,4 +413,128 @@ final class HomeModelTests: XCTestCase {
         await loading
         XCTAssertEqual(rowIDs(model, "latest"), ["b"])
     }
+
+    // MARK: Shuffled rows keep last time's picks for the launch
+
+    /// A day when Home shows both Short tonight and From the decade.
+    private var shuffleDay: Date {
+        let n = (0...6).first { offset in
+            let rows = DiscoveryKind.rotation(day: HomeRules.dayNumber(today) + offset)
+            return rows.contains(.shortTonight) && rows.contains(.decade)
+        }!
+        return today.addingTimeInterval(Double(n) * 86_400)
+    }
+
+    /// A library that answers the shuffled rows' queries with titles named `<prefix>-short`, `-decade`, `-drama`.
+    private func shuffled(_ prefix: String, into service: FakeLibraryService) {
+        service.genreList = [NameGuidPair(id: "g1", name: "Drama")]
+        service.onItems = { query in
+            if query.genreIds == ["g1"] { return [item("\(prefix)-drama")] }
+            if query.sort == .premiereDate { return [item("oldest", year: 1975)] }
+            if !query.years.isEmpty { return [item("\(prefix)-decade")] }
+            if query.sort == .random { return [item("\(prefix)-short", minutes: 90)] }
+            return []
+        }
+    }
+
+    func testShuffledRowsKeepTheSavedPicksThroughTheFirstLoad() async {
+        let saved = FakeLibraryService()
+        shuffled("old", into: saved)
+        saved.latestItems = [item("old-latest")]
+        shuffled("new", into: service)
+        service.latestItems = [item("new-latest")]
+        let now = shuffleDay
+        let model = HomeModel(service: service, saved: saved, now: { now })
+
+        await model.showSaved()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["old-short"])
+        XCTAssertEqual(rowIDs(model, "decade"), ["old-decade"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"])
+
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["old-short"], "the picks on screen are not swapped for other random ones")
+        XCTAssertEqual(rowIDs(model, "decade"), ["old-decade"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"])
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.title, "Tonight, a drama")
+        XCTAssertEqual(rowIDs(model, "latest"), ["new-latest"], "a row that isn't shuffled takes the new answer as before")
+        XCTAssertEqual(service.queries.filter { $0.sort == .random }.count, 3,
+                       "the server is still asked, so the next launch has new picks saved")
+        XCTAssertFalse(model.isLoading)
+
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["new-short"], "a reload after that shuffles again")
+        XCTAssertEqual(rowIDs(model, "decade"), ["new-decade"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-drama"])
+    }
+
+    func testAShuffledRowWithNothingSavedTakesTheServersPicks() async {
+        let saved = FakeLibraryService()
+        saved.latestItems = [item("old-latest")]
+        shuffled("new", into: service)
+        let now = shuffleDay
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), [])
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["new-short"])
+        XCTAssertEqual(rowIDs(model, "decade"), ["new-decade"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-drama"])
+    }
+
+    func testAShuffledRowTheServerHasNothingForAnyMoreGoesAway() async {
+        let saved = FakeLibraryService()
+        shuffled("old", into: saved)
+        service.genreList = [NameGuidPair(id: "g1", name: "Drama")]
+        service.onItems = { _ in [] }   // every short film has been watched since
+        let now = shuffleDay
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["old-short"])
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), [], "nothing is unwatched and short any more: the server's answer counts")
+        XCTAssertEqual(rowIDs(model, "genre"), [])
+    }
+
+    func testAShuffledRowKeepsItsPicksWhenTheServerFails() async {
+        let saved = FakeLibraryService()
+        shuffled("old", into: saved)
+        shuffled("new", into: service)
+        service.errors = ["items"]
+        let now = shuffleDay
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["old-short"])
+        XCTAssertNil(model.rows.first { $0.id == "shortTonight" }?.error, "the picks stay, with no error over them")
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"])
+        XCTAssertNil(model.rows.first { $0.id == "genre" }?.error)
+
+        service.errors = []
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "shortTonight"), ["new-short"], "kept for the first load only")
+    }
+
+    func testTheGenreRowFollowsTheServerWhenItsFirstGenreChanged() async {
+        let saved = FakeLibraryService()
+        shuffled("old", into: saved)
+        service.genreList = [NameGuidPair(id: "g2", name: "Western"), NameGuidPair(id: "g1", name: "Drama")]
+        service.onItems = { query in query.genreIds == ["g2"] ? [item("new-western")] : [] }
+        let now = shuffleDay
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"])
+        await model.load()
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.title, "Tonight, a western")
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-western"], "never one genre's picks under another genre's name")
+
+        // The same when the new genre's picks cannot be fetched: the row shows the failure, not drama as western.
+        let failing = FakeLibraryService()
+        failing.genreList = service.genreList
+        failing.errors = ["items"]
+        let other = HomeModel(service: failing, saved: saved, now: { now })
+        await other.showSaved()
+        await other.load()
+        XCTAssertEqual(other.rows.first { $0.id == "genre" }?.items.map(\.id), [])
+        XCTAssertNotNil(other.rows.first { $0.id == "genre" }?.error)
+    }
 }
