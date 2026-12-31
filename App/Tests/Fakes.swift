@@ -109,8 +109,19 @@ final class FakeService: PlaybackService, @unchecked Sendable {
                               playSessionId: "ps\(n)", timelineOffset: 0, burnedInSubtitle: burned)
     }
 
+    /// The subtitle file's download fails with this, after `subtitleDelay` (which cannot be cancelled: a late
+    /// answer really arrives).
+    var subtitleError: Error?
+    var subtitleDelay: TimeInterval = 0
     func subtitleData(itemId: String, mediaSourceId: String, streamIndex: Int) async throws -> Data {
         record("subtitle:\(streamIndex)")
+        if subtitleDelay > 0 {
+            let delay = subtitleDelay
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { done.resume() }
+            }
+        }
+        if let subtitleError { throw subtitleError }
         return Data(srt.utf8)
     }
 

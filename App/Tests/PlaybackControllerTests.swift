@@ -1105,4 +1105,34 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertEqual(service.recorded, before, "no progress and no new start after the stop")
         XCTAssertEqual(controller.status, .ended)
     }
+
+    // MARK: A subtitle that cannot be loaded
+
+    func testASubtitleThatCannotBeLoadedSaysSo() async {
+        let (controller, service, engine) = await started()
+        service.subtitleError = JellyfinError.network("timed out")
+        controller.selectSubtitle(4)                      // an external track: its cues come from the server
+        let told = await eventually { controller.switchError == "Couldn't load the subtitles." }
+        XCTAssertTrue(told, "\(String(describing: controller.switchError))")
+        XCTAssertNil(engine.externalCues)
+        XCTAssertEqual(controller.selectedSubtitle, 4, "the pick stays, so another try or the next stream loads it")
+
+        service.subtitleError = nil
+        controller.selectSubtitle(4)
+        XCTAssertNil(controller.switchError, "the message goes with the new try")
+        let shown = await eventually { engine.externalCues != nil }
+        XCTAssertTrue(shown, "picking it again asks again")
+        XCTAssertNil(controller.switchError)
+    }
+
+    func testAFailedLoadSaysNothingOnceTheUserPickedOff() async {
+        let (controller, service, _) = await started()
+        service.subtitleError = JellyfinError.network("timed out")
+        service.subtitleDelay = 0.2
+        controller.selectSubtitle(4)
+        controller.selectSubtitle(nil)                    // Off, before the answer
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(controller.switchError, "nothing failed that the user still wants")
+        XCTAssertNil(controller.selectedSubtitle)
+    }
 }

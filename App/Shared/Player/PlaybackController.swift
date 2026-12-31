@@ -782,6 +782,7 @@ final class PlaybackController {
         }
         guard let service else { return }
         let itemId = session.itemId, mediaSourceId = session.mediaSourceId
+        switchError = nil   // an earlier try's message goes with this one
         subtitleTask = Task { [weak self] in
             do {
                 let data = try await service.subtitleData(itemId: itemId, mediaSourceId: mediaSourceId, streamIndex: index)
@@ -789,7 +790,13 @@ final class PlaybackController {
                 guard let self, !Task.isCancelled, self.selectedSubtitle == index else { return }
                 self.externalCues[index] = cues
                 self.engine?.setExternalSubtitles(cues)
-            } catch {}
+            } catch {
+                // Said, not swallowed: the menu shows the track as picked while nothing is drawn. The pick
+                // stays, so picking it again, or the next stream, asks again. Not when the user has moved on.
+                guard let self, !Task.isCancelled, self.selectedSubtitle == index else { return }
+                PlayerLog.engine("Controller: subtitle \(index) could not be loaded: \(error)")
+                self.switchError = "Couldn't load the subtitles."
+            }
         }
     }
 
