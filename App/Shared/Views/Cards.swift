@@ -38,7 +38,10 @@ struct Artwork: View {
             .task(id: url) {
                 loaded = nil
                 for candidate in [url, fallback].compactMap({ $0 }) where loaded == nil && !Task.isCancelled {
-                    loaded = await ArtworkStore.shared.load(candidate)
+                    let picture = await ArtworkStore.shared.load(candidate)
+                    // The card shows another title by now, and that title's own task sets its picture.
+                    guard !Task.isCancelled else { return }
+                    loaded = picture
                 }
             }
     }

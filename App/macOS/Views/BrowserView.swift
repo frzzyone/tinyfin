@@ -277,7 +277,7 @@ struct BrowserView: View {
     private var accountMenu: some View {
         Menu {
             Section(session.server.name) { Text(session.userName) }
-            Button("Sign Out") { Task { await model.session.signOut() } }
+            Button("Sign Out") { Task { await model.signOut() } }
         } label: {
             Image(systemName: "person.crop.circle")
         }

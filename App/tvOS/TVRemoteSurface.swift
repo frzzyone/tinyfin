@@ -192,6 +192,9 @@ struct TVRemoteSurface: UIViewRepresentable {
         private var swipingVertically = false
 
         @objc private func panned(_ pan: UIPanGestureRecognizer) {
+            // The thumb rests on the touch surface while it holds the arrow down, and drifts: that swipe would
+            // fight the hold over the same target.
+            guard hold == nil else { return }
             switch pan.state {
             case .began:
                 let velocity = pan.velocity(in: self)

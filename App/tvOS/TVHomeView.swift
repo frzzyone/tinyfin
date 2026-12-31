@@ -84,7 +84,7 @@ struct TVHomeView: View {
                 Text("\(session.userName) on \(session.server.name)")
                     .font(.system(size: 22)).foregroundStyle(BrowserStyle.muted)
                 Button("Acknowledgements") { showAcknowledgements = true }
-                Button("Sign Out") { Task { await model.session.signOut() } }
+                Button("Sign Out") { Task { await model.signOut() } }
             }
         }
         .padding(.horizontal, TVStyle.side)

@@ -1296,6 +1296,46 @@ final class PlaybackControllerTests: XCTestCase {
         XCTAssertEqual(controller.speed, 0.75)
     }
 
+    func testTheNextTitleOpeningDoesNotPutTheLastOneBackInNowPlaying() async {
+        let (controller, service, engine) = await started()
+        engine.send(.state(.playing))
+        _ = await eventually { controller.isPlaying }
+        XCTAssertNotNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        controller.start(item: movie(), resume: false, service: service)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo, "resetting the speed told the Lock Screen about the last title again")
+    }
+
+    // MARK: From the review of the day's work
+
+    /// A failed stream has reported its stop. Pausing it (the app leaving the screen does) is not a new
+    /// viewing for the server: only playing on after the end is.
+    func testPausingAFailedStreamReportsNoNewStart() async {
+        let (controller, service, engine) = await started()
+        engine.send(.state(.playing))
+        engine.send(.state(.failed("network lost")))
+        let stopped = await eventually { service.recorded.contains { $0.hasPrefix("stopped:") } }
+        XCTAssertTrue(stopped, "\(service.recorded)")
+        let starts = service.recorded.filter { $0.hasPrefix("start:") }.count
+        engine.send(.state(.paused))
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(service.recorded.filter { $0.hasPrefix("start:") }.count, starts, "\(service.recorded)")
+        _ = controller
+    }
+
+    /// The engine takes the new stream in the moment the player closes: the server has started encoding it,
+    /// and nobody is left to watch it.
+    func testAStreamThatLandsAsThePlayerClosesIsNotEncodedOn() async {
+        let (controller, service, engine) = await started(method: .transcode)
+        engine.switchDelay = 0.3
+        engine.switchLandsAnyway = true
+        controller.selectQuality(QualityPreset.with(id: "720p-4")!)
+        let under = await eventually { engine.switches.count == 1 }
+        XCTAssertTrue(under)
+        controller.stop()
+        let ended = await eventually { service.recorded.contains("endEncoding:ps2") }
+        XCTAssertTrue(ended, "\(service.recorded)")
+    }
+
     // MARK: A subtitle that cannot be loaded
 
     func testASubtitleThatCannotBeLoadedSaysSo() async {

@@ -627,7 +627,9 @@ final class PlaybackController {
                 }
                 // Given up or replaced meanwhile: the spinner and the preference are not this switch's.
                 let current = !Task.isCancelled
-                guard self.engine === engine, var old = self.session else { return }
+                // Stopped or replaced in that moment: nobody adopts the stream, and the `return` this was
+                // skipped the line at the end that tells the server to stop encoding it.
+                guard self.engine === engine, var old = self.session else { throw CancellationError() }
                 unused = nil
 
                 // Retire the old session on the server, start the new one.
@@ -881,7 +883,9 @@ final class PlaybackController {
         case .state(let state):
             // The engine moved on its own after the end (Play Again, or a seek back from there):
             // a new viewing for the server, before the status changes.
-            if state == .buffering || state == .playing || state == .paused {
+            // Only from the end screen: a failed stream has reported its stop too, and pausing it (the app
+            // leaving the screen does) told the server a new viewing had started.
+            if status == .ended, state == .buffering || state == .playing || state == .paused {
                 reviveSessionAfterStop()
             }
             switch state {

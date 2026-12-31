@@ -42,7 +42,8 @@ final class NowPlayingPublisher {
     }
 
     func update() {
-        guard let controller, controller.item != nil else { return }
+        // Nothing begun: a speed reset for the next title is not a reason to publish the last one again.
+        guard let controller, controller.item != nil, !info.isEmpty else { return }
         info[MPMediaItemPropertyPlaybackDuration] = controller.duration
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = controller.position
         // The system moves its own progress bar at this rate between updates: at 1 while the film runs at 2
@@ -55,6 +56,7 @@ final class NowPlayingPublisher {
 
     func end() {
         artwork?.cancel()
+        info = [:]
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
         center.playbackState = .stopped
