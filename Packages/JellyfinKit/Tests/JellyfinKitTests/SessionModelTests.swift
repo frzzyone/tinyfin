@@ -115,11 +115,14 @@ final class SessionModelTests: XCTestCase {
     }
 
     func testRestoreAfterRelaunch() async {
-        _ = await signedInModel()
+        let first = await signedInModel()
         let relaunched = makeModel()
         relaunched.restore()
         guard case .signedIn(let session) = relaunched.state else { return XCTFail("\(relaunched.state)") }
         XCTAssertEqual(session.userId, "u42")
+        // Letter for letter: the phone's downloads and saved pages are kept under this address and user.
+        XCTAssertEqual(relaunched.client?.baseURL.absoluteString, first.client?.baseURL.absoluteString)
+        XCTAssertEqual(relaunched.client?.userId, first.client?.userId)
         XCTAssertEqual(session.server.name, "Home", "the server's name, not its address")
         XCTAssertEqual(relaunched.client?.accessToken, "secret-token")
     }
