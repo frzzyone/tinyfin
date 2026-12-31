@@ -12,6 +12,13 @@ struct TVDetailView: View {
     @State private var series: SeriesModel?
     @State private var marking = false
     @State private var markError: String?
+    /// A series' play button arrives after Mark watched, to its left: it takes the focus then, once,
+    /// if the focus is still where the page opened (on Mark watched).
+    @FocusState private var playFocused: Bool
+    @FocusState private var markFocused: Bool
+    @State private var playTookFocus = false
+
+    private var showsSeriesPlay: Bool { series?.loaded == true && series?.nextUp != nil && series?.playLabel != nil }
 
     private var shown: BaseItem { details ?? item }
     private var isSeries: Bool { shown.type == .series }
@@ -71,6 +78,11 @@ struct TVDetailView: View {
                     .foregroundStyle(Color(red: 0xd6 / 255, green: 0xd2 / 255, blue: 0xcb / 255))
             }
             HStack(spacing: 22) { actions }
+                .onChange(of: showsSeriesPlay) { _, shows in
+                    guard shows, !playTookFocus else { return }
+                    playTookFocus = true
+                    if markFocused { playFocused = true }
+                }
                 .buttonBorderShape(.capsule)
                 .padding(.top, 10)
             if let markError {
@@ -93,6 +105,7 @@ struct TVDetailView: View {
                 Button { play(next, resume: next.resumePositionSeconds != nil) } label: {
                     Label(label, systemImage: "play.fill")
                 }
+                .focused($playFocused)
             }
         } else if shown.type?.isPlayable == true {
             Button { play(shown, resume: inProgress) } label: {
@@ -102,6 +115,7 @@ struct TVDetailView: View {
         }
         Button(watched ? "Mark unwatched" : "Mark watched") { Task { await mark(!watched) } }
             .disabled(marking)
+            .focused($markFocused)
     }
 
     private func episodes(_ series: SeriesModel) -> some View {
