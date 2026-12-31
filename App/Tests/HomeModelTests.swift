@@ -292,4 +292,125 @@ final class HomeModelTests: XCTestCase {
         XCTAssertEqual(ItemLabels.playing(item("avatar", year: 2009), remaining: 3600, speed: 2, now: now), "2009 · ends \(end(1800))")
         XCTAssertEqual(ItemLabels.playing(item("avatar", year: 2009), remaining: 0, speed: 1, now: now), "2009", "no end while the length is unknown")
     }
+
+    // MARK: What was saved, shown first
+
+    private func rowIDs(_ model: HomeModel, _ id: String) -> [String] {
+        model.rows.first { $0.id == id }?.items.map(\.id) ?? []
+    }
+
+    func testShowsWhatWasSavedBeforeTheServerIsAsked() async {
+        let saved = FakeLibraryService()
+        saved.resume = [item("old-hero"), item("old-continue")]
+        saved.nextUpItems = [item("old-next", type: .episode)]
+        saved.latestItems = [item("old-latest")]
+        saved.genreList = [NameGuidPair(id: "g1", name: "Drama")]
+        saved.onItems = { query in query.genreIds == ["g1"] ? [item("old-drama")] : [] }
+        service.resume = [item("new-hero")]
+        service.latestItems = [item("new-latest"), item("old-latest")]
+        service.genreList = [NameGuidPair(id: "g2", name: "Western")]
+        service.onItems = { query in query.genreIds == ["g2"] ? [item("new-western")] : [] }
+        let now = today
+        let model = HomeModel(service: service, saved: saved, now: { now })
+
+        await model.showSaved()
+        XCTAssertEqual(service.asked, [], "the server has not been asked anything yet")
+        XCTAssertEqual(model.hero?.id, "old-hero")
+        XCTAssertEqual(rowIDs(model, "continue"), ["old-continue"])
+        XCTAssertEqual(rowIDs(model, "nextUp"), ["old-next"])
+        XCTAssertEqual(rowIDs(model, "latest"), ["old-latest"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["old-drama"])
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.title, "Tonight, a drama")
+        XCTAssertFalse(model.isEmpty)
+
+        await model.load()
+        XCTAssertEqual(model.hero?.id, "new-hero")
+        XCTAssertEqual(rowIDs(model, "continue"), [], "nothing else in progress any more")
+        XCTAssertEqual(rowIDs(model, "nextUp"), [], "a saved row the server no longer has goes away")
+        XCTAssertEqual(rowIDs(model, "latest"), ["new-latest", "old-latest"])
+        XCTAssertEqual(rowIDs(model, "genre"), ["new-western"])
+        XCTAssertEqual(model.rows.first { $0.id == "genre" }?.title, "Tonight, a western")
+    }
+
+    func testWithNothingSavedTheHeroFallsBackAsLoadDoes() async {
+        let saved = FakeLibraryService()
+        saved.nextUpItems = [item("saved-next", type: .episode)]
+        let now = today
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertEqual(model.hero?.id, "saved-next", "nothing in progress was saved: the next episode leads, as in load()")
+    }
+
+    func testWhatWasNeverSavedShowsNothingAndNoError() async {
+        let saved = FakeLibraryService()
+        saved.errors = ["resume", "nextUp", "latest", "items", "genres", "similar"]
+        saved.failure = { _ in OfflineError.notSaved }
+        let now = today
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.showSaved()
+        XCTAssertNil(model.hero)
+        XCTAssertNil(model.heroError)
+        XCTAssertTrue(model.visibleRows.isEmpty, "no rows, and no error rows either")
+        XCTAssertEqual(service.asked, [])
+        XCTAssertTrue(model.isLoading, "still to be asked of the server: Home shows its spinner")
+        XCTAssertFalse(model.isEmpty, "not the empty-library message: the server has not been asked yet")
+        await model.load()
+        XCTAssertFalse(model.isLoading)
+        XCTAssertTrue(model.isEmpty, "now the server has said so")
+    }
+
+    func testShowSavedIsOnlyForTheFirstLookAtHome() async {
+        let saved = FakeLibraryService()
+        saved.resume = [item("old-hero")]
+        saved.latestItems = [item("old-latest")]
+        service.resume = [item("new-hero")]
+        service.latestItems = [item("new-latest")]
+        let now = today
+        let model = HomeModel(service: service, saved: saved, now: { now })
+        await model.load()
+        await model.showSaved()
+        XCTAssertEqual(model.hero?.id, "new-hero", "once loaded, the saved answers are never put back")
+        XCTAssertEqual(rowIDs(model, "latest"), ["new-latest"])
+
+        let plain = makeModel()
+        await plain.showSaved()
+        XCTAssertTrue(plain.rows.isEmpty, "without a saved service there is nothing to show")
+
+        var films = BaseItem(id: "films", name: "Films", type: .collectionFolder)
+        films.collectionType = "movies"
+        let tab = HomeModel(service: service, library: films, saved: saved, now: { now })
+        await tab.showSaved()
+        XCTAssertTrue(tab.rows.isEmpty, "a library tab's rows are not shown from saved answers")
+    }
+
+    func testAReloadKeepsTheRowsUntilTheNewOnesArrive() async {
+        service.resume = [item("hero")]
+        service.latestItems = [item("a")]
+        let model = makeModel()
+        await model.load()
+        XCTAssertEqual(rowIDs(model, "latest"), ["a"])
+        service.latestItems = [item("b")]
+        service.delay = { $0 == "latest" ? .milliseconds(200) : .zero }
+        async let loading: Void = model.load()
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(rowIDs(model, "latest"), ["a"], "still there while the new answer is out: the page doesn't blink empty")
+        await loading
+        XCTAssertEqual(rowIDs(model, "latest"), ["b"])
+    }
+
+    func testAReloadDropsARowsOldError() async {
+        service.resume = [item("hero")]
+        service.errors = ["latest"]
+        let model = makeModel()
+        await model.load()
+        XCTAssertNotNil(model.rows.first { $0.id == "latest" }?.error)
+        service.errors = []
+        service.latestItems = [item("b")]
+        service.delay = { $0 == "latest" ? .milliseconds(200) : .zero }
+        async let loading: Void = model.load()
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertNil(model.rows.first { $0.id == "latest" }?.error, "the old error goes at once; the row is asked for again")
+        await loading
+        XCTAssertEqual(rowIDs(model, "latest"), ["b"])
+    }
 }

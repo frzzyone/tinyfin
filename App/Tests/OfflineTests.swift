@@ -187,4 +187,47 @@ final class OfflineTests: XCTestCase {
         if played || lastPlayed != nil { episode.userData = UserItemData(played: played, lastPlayedDate: lastPlayed) }
         return episode
     }
+
+    // MARK: Saved answers on their own (Home's first look at launch)
+
+    func testSavedAnswersComeWithoutAskingTheServer() async throws {
+        let library = makeLibrary()
+        service.resume = [item("finch")]
+        service.latestItems = [item("dune")]
+        _ = try await library.resumeItems()
+        _ = try await library.latest(limit: 24)
+        let asked = service.asked.count
+
+        service.resume = [item("newer")]
+        let saved = library.saved
+        let resume = try await saved.resumeItems()
+        let latest = try await saved.latest(limit: 24)
+        XCTAssertEqual(resume.map(\.id), ["finch"], "what the phone saved, not what the server has now")
+        XCTAssertEqual(latest.map(\.id), ["dune"])
+        XCTAssertEqual(service.asked.count, asked, "the server was not asked")
+        XCTAssertFalse(reachability.isOffline, "and reading saved answers says nothing about the server")
+
+        do {
+            _ = try await saved.nextUp(limit: 24, seriesId: nil)
+            XCTFail("never saved")
+        } catch {
+            XCTAssertEqual(describe(error), "Not available offline")
+        }
+        do {
+            _ = try await saved.markPlayed("finch", played: true)
+            XCTFail("the saved answers can't mark anything")
+        } catch {
+            XCTAssertEqual(describe(error), "Not available offline")
+        }
+        XCTAssertEqual(service.asked.count, asked)
+    }
+
+    func testSavedAnswersShowThePhonesPositionOfADownload() async throws {
+        let library = makeLibrary()
+        service.resume = [item("finch")]
+        _ = try await library.resumeItems()
+        downloaded = [item("finch", position: 600)]
+        let resume = try await library.saved.resumeItems()
+        XCTAssertEqual(resume.first?.resumePositionSeconds, 600)
+    }
 }

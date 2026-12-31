@@ -112,13 +112,17 @@ final class HomeModel {
     @ObservationIgnored private let library: (id: String, shows: Bool)?
     /// Offline (the iPhone): the rows that lead Home, from the downloads.
     @ObservationIgnored private let offline: @MainActor () -> OfflineHome?
+    /// The answers the phone saved last time (the iPhone's `CachedLibrary.saved`).
+    @ObservationIgnored private let saved: LibraryService?
 
     static let continueID = "continue", nextUpID = "nextUp", latestID = "latest", genreID = "genre"
 
-    init(service: LibraryService, library: BaseItem? = nil, now: @escaping () -> Date = Date.init,
+    init(service: LibraryService, library: BaseItem? = nil, saved: LibraryService? = nil,
+         now: @escaping () -> Date = Date.init,
          offline: @escaping @MainActor () -> OfflineHome? = { nil }) {
         self.service = service
         self.library = library.map { ($0.id, $0.collectionType?.lowercased() == "tvshows") }
+        self.saved = saved
         self.now = now
         self.offline = offline
     }
@@ -168,7 +172,7 @@ final class HomeModel {
 
     func load() async {
         isLoading = true
-        rows = plannedRows
+        keepShowing()
         await withTaskGroup(of: Void.self) { group in
             if library == nil { group.addTask { await self.loadHeroAndContinue() } }
             for row in rows where row.id != Self.continueID {
@@ -176,6 +180,54 @@ final class HomeModel {
             }
         }
         isLoading = false
+    }
+
+    /// A reload keeps what is showing until the new answers arrive: each planned row takes over
+    /// the current row with the same id; an old error goes at once, the row is asked for again.
+    private func keepShowing() {
+        let showing = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        rows = plannedRows.map { planned in
+            var row = planned
+            if let old = showing[planned.id] {
+                row.title = old.title
+                row.subtitle = old.subtitle
+                row.items = old.items
+                row.genres = old.genres
+                row.genreId = old.genreId
+            }
+            return row
+        }
+    }
+
+    /// At launch: what the phone saved last time, on screen before the server has been asked anything.
+    /// `load()` then replaces each row as its fresh answer arrives. Only for Home's first look: not once rows
+    /// exist, not for a library tab, not without saved answers.
+    /// Always followed by `load()`, which ends the loading this starts.
+    func showSaved() async {
+        guard let saved, library == nil, rows.isEmpty else { return }
+        // Until `load()` has asked the server, Home is loading (a spinner where nothing was saved), not empty.
+        isLoading = true
+        rows = plannedRows
+        do {
+            let items = try await saved.resumeItems()
+            hero = items.first
+            set(Self.continueID, items: Array(items.dropFirst()))
+        } catch {
+            // Nothing saved: the hero falls back below, no error shown.
+        }
+        // Nothing in progress: lead with the next episode, or the newest title.
+        if hero == nil {
+            if let next = try? await saved.nextUp(limit: 1, seriesId: nil).first {
+                hero = next
+            } else if let newest = try? await saved.latest(limit: 1).first {
+                hero = newest
+            }
+        }
+        for row in rows where row.id != Self.continueID {
+            if let fetched = try? await fetch(rowID: row.id, ask: saved) {
+                set(row.id, items: fetched.0, subtitle: fetched.1)
+            }
+        }
     }
 
     private func loadHeroAndContinue() async {
@@ -219,32 +271,36 @@ final class HomeModel {
     }
 
     private func fetch(rowID: String) async throws -> ([BaseItem], String?) {
+        try await fetch(rowID: rowID, ask: service)
+    }
+
+    private func fetch(rowID: String, ask: LibraryService) async throws -> ([BaseItem], String?) {
         // In a library tab every query stays inside it, and asks for what that library holds.
         let parentId = library?.id
         let titles: [ItemKind] = library.map { $0.shows ? [.series] : [.movie] } ?? [.movie]
         switch rowID {
         case Self.nextUpID:
             if let offline = offline() { return (offline.nextUp, nil) }
-            return (try await service.nextUp(limit: 24, seriesId: nil), nil)
+            return (try await ask.nextUp(limit: 24, seriesId: nil), nil)
         case Self.latestID:
             // However old: a quiet server still shows what arrived last, as Jellyfin's own home does.
-            return (try await service.latest(limit: 24), nil)
+            return (try await ask.latest(limit: 24), nil)
         case DiscoveryKind.shortTonight.rawValue:
             let query = ItemQuery(parentId: parentId, types: [.movie], filters: [.unplayed], sort: .random, limit: 60)
-            let items = try await service.items(query).items.filter(HomeRules.isShort)
+            let items = try await ask.items(query).items.filter(HomeRules.isShort)
             return (Array(items.prefix(24)), nil)
         case DiscoveryKind.becauseYouWatched.rawValue:
             let last = ItemQuery(parentId: parentId, types: [.movie], filters: [.played], sort: .datePlayed, descending: true, limit: 1)
-            guard let watched = try await service.items(last).items.first else { return ([], nil) }
-            let similar = try await service.similar(to: watched.id, limit: 24)
+            guard let watched = try await ask.items(last).items.first else { return ([], nil) }
+            let similar = try await ask.similar(to: watched.id, limit: 24)
             return (similar, "because you watched \(watched.displayName)")
         case DiscoveryKind.almostDone.rawValue:
             let recent = ItemQuery(parentId: parentId, types: [.series], sort: .datePlayed, descending: true, limit: 50)
-            let series = try await service.items(recent).items.filter(HomeRules.isAlmostDone).prefix(8)
+            let series = try await ask.items(recent).items.filter(HomeRules.isAlmostDone).prefix(8)
             // All the series are asked at once: one wait instead of up to eight, and the answers stay in the series' order.
             let answers = try await withThrowingTaskGroup(of: (Int, BaseItem?).self) { group in
                 for (index, show) in series.enumerated() {
-                    group.addTask { [service] in (index, try await service.nextUp(limit: 1, seriesId: show.id).first) }
+                    group.addTask { [ask] in (index, try await ask.nextUp(limit: 1, seriesId: show.id).first) }
                 }
                 var ordered: [BaseItem?] = Array(repeating: nil, count: series.count)
                 for try await (index, next) in group { ordered[index] = next }
@@ -254,28 +310,32 @@ final class HomeModel {
         case DiscoveryKind.shelf.rawValue:
             let query = ItemQuery(parentId: parentId, types: library == nil ? [.movie, .series] : titles,
                                   filters: [.unplayed], sort: .dateCreated, limit: 24)
-            return (try await service.items(query).items, nil)
+            return (try await ask.items(query).items, nil)
         case DiscoveryKind.decade.rawValue:
             let oldest = ItemQuery(parentId: parentId, types: titles, sort: .premiereDate, limit: 1)
-            guard let earliest = try await service.items(oldest).items.first?.productionYear else { return ([], nil) }
+            guard let earliest = try await ask.items(oldest).items.first?.productionYear else { return ([], nil) }
             let decade = HomeRules.decade(day: HomeRules.dayNumber(now()), earliestYear: earliest, now: now())
             var query = ItemQuery(parentId: parentId, types: titles, sort: .random, limit: 24)
             query.years = Array(decade...(decade + 9))
-            return (try await service.items(query).items, "From the \(decade)s")
+            return (try await ask.items(query).items, "From the \(decade)s")
         case Self.genreID:
-            let genres = try await service.genres(libraryId: nil)
+            let genres = try await ask.genres(libraryId: nil)
             guard let genre = genres.first else { return ([], nil) }
             replaceGenres(genres, selected: genre.id)
-            return (try await genreItems(genre.id), nil)
+            return (try await genreItems(genre.id, ask: ask), nil)
         default:
             return ([], nil)
         }
     }
 
     private func genreItems(_ genreId: String) async throws -> [BaseItem] {
+        try await genreItems(genreId, ask: service)
+    }
+
+    private func genreItems(_ genreId: String, ask: LibraryService) async throws -> [BaseItem] {
         var query = ItemQuery(types: [.movie, .series], filters: [.unplayed], sort: .random, limit: 24)
         query.genreIds = [genreId]
-        return try await service.items(query).items
+        return try await ask.items(query).items
     }
 
     /// After playback: the hero, Continue watching and Next up follow the server's new positions;

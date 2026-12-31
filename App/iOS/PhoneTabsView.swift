@@ -97,11 +97,13 @@ struct PhoneTabsView: View {
             // Off Continue watching, and on to the next one, as after playing.
             Task { await home?.refreshProgress() }
         }
+        // The saved answers from last time show at once, before the server is asked anything.
+        let rowsModel = HomeModel(service: library, saved: (library as? CachedLibrary)?.saved) { [model] in model.offlineHome }
+        home = rowsModel
+        await rowsModel.showSaved()
         // Before Home loads, so an unreachable server costs one short check rather than a
         // timeout per row.
         await model.reachability.check()
-        let rowsModel = HomeModel(service: library) { [model] in model.offlineHome }
-        home = rowsModel
         async let libs: Void = loadLibraries()
         await rowsModel.load()
         await libs

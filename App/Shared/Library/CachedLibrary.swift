@@ -10,6 +10,7 @@ enum OfflineError: LocalizedError {
 
 /// The iPhone's browsing calls: each answer is saved on the phone, and served from there when
 /// the server can't be reached. Only what was browsed is saved; nothing is fetched ahead.
+/// `saved` reads the same answers on their own: never asks the server, never changes reachability.
 final class CachedLibrary: LibraryService, @unchecked Sendable {
     let base: LibraryService
     let folder: URL
@@ -17,13 +18,22 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     /// The finished downloads' items: found by offline search, and their positions (kept on the
     /// phone) shown on saved cards.
     let downloaded: @MainActor () -> [BaseItem]
+    /// Read only what was saved: no server call, no reachability change.
+    private let savedOnly: Bool
 
     init(base: LibraryService, folder: URL, reachability: ServerReachability,
-         downloaded: @escaping @MainActor () -> [BaseItem]) {
+         downloaded: @escaping @MainActor () -> [BaseItem], savedOnly: Bool = false) {
         self.base = base
         self.folder = folder
         self.reachability = reachability
         self.downloaded = downloaded
+        self.savedOnly = savedOnly
+    }
+
+    /// The same saved answers, on their own: what the phone saved last time, without asking
+    /// the server or saying anything about it.
+    var saved: CachedLibrary {
+        CachedLibrary(base: base, folder: folder, reachability: reachability, downloaded: downloaded, savedOnly: true)
     }
 
     /// Under Caches: iOS may empty it, which loses only offline pages, never downloads.
@@ -48,6 +58,7 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     func latest(limit: Int) async throws -> [BaseItem] { try await cached("latest|\(limit)") { try await base.latest(limit: limit) } }
     func items(_ query: ItemQuery) async throws -> ItemsResult {
         guard let term = query.searchTerm, !term.isEmpty else { return try await cached("items|\(query)") { try await base.items(query) } }
+        if savedOnly { return await search(query, term: term) }
         if await reachability.isOffline { return await search(query, term: term) }
         do {
             return try await cached("items|\(query)") { try await base.items(query) }
@@ -71,6 +82,7 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
 
     /// Never from the phone: marking watched offline isn't offered.
     func markPlayed(_ itemId: String, played: Bool) async throws -> UserItemData {
+        if savedOnly { throw OfflineError.notSaved }
         do {
             return try await base.markPlayed(itemId, played: played)
         } catch where Self.isNetwork(error) {
@@ -87,7 +99,7 @@ final class CachedLibrary: LibraryService, @unchecked Sendable {
     /// Online: ask the server and save its answer. Offline, or when the server can't be reached:
     /// the saved answer. A server error (a 500) is shown as it is.
     private func cached<T: Codable & Sendable>(_ key: String, _ call: () async throws -> T) async throws -> T {
-        if await !reachability.isOffline {
+        if !savedOnly, await !reachability.isOffline {
             do {
                 let value = try await call()
                 if let data = try? JSONEncoder().encode(value) {
