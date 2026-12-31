@@ -82,10 +82,14 @@ final class SeriesModel {
     }
 
     /// An episode played or marked: refresh it, the seasons' checks, and what Resume points at.
+    /// The three are asked at once, then applied in order.
     func refresh() async {
+        async let seasonsCall = try? service.seasons(seriesId: series.id)
+        async let nextCall = try? service.nextUp(limit: 1, seriesId: series.id)
         if let season { await select(season) }
-        if let fresh = try? await service.seasons(seriesId: series.id) { seasons = Self.ordered(fresh); readWatched() }
-        if let answer = try? await service.nextUp(limit: 1, seriesId: series.id) {
+        if let fresh = await seasonsCall { seasons = Self.ordered(fresh); readWatched() }
+        // `firstUnplayed` reads `episodes`, so it is only read once `select` has finished.
+        if let answer = await nextCall {
             // Nothing next (all watched): as on opening, not the episode Resume pointed at before.
             nextUp = answer.first ?? firstUnplayed
         } else if let fresh = episodes.first(where: { $0.id == nextUp?.id }) {

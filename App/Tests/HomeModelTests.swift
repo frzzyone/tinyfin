@@ -185,6 +185,37 @@ final class HomeModelTests: XCTestCase {
         XCTAssertEqual(model.rows.first { $0.id == "almostDone" }?.items.map(\.id), ["slow-e6"])
     }
 
+    func testAlmostDoneAsksForEverySeriesAtOnceAndKeepsTheirOrder() async {
+        let day = (0...6).first { DiscoveryKind.rotation(day: HomeRules.dayNumber(today) + $0).contains(.almostDone) }!
+        let now = today.addingTimeInterval(Double(day) * 86_400)
+        service.onItems = { query in
+            query.types == [.series] ? ["a", "b", "c", "d"].map { item($0, type: .series, unplayed: 1, lastPlayed: "2026-10-01T00:00:00Z") } : []
+        }
+        service.nextUpBySeries = ["a": [item("a-e", type: .episode)], "c": [item("c-e", type: .episode)], "d": [item("d-e", type: .episode)]]
+        // The first series answers last; "nextUp" without a series (the Next up row) is not slowed, so not counted.
+        service.delay = { $0 == "nextUp:a" ? .milliseconds(300) : $0.hasPrefix("nextUp:") ? .milliseconds(100) : .zero }
+        let model = makeModel(day: now)
+        await model.load()
+        XCTAssertEqual(model.rows.first { $0.id == "almostDone" }?.items.map(\.id), ["a-e", "c-e", "d-e"],
+                       "in the series' order, whichever answers first, and a series with nothing next left out")
+        XCTAssertEqual(service.peakWaiting, 4, "all four series asked at once")
+    }
+
+    func testAlmostDoneShowsTheErrorWhenASeriesFails() async {
+        let day = (0...6).first { DiscoveryKind.rotation(day: HomeRules.dayNumber(today) + $0).contains(.almostDone) }!
+        let now = today.addingTimeInterval(Double(day) * 86_400)
+        service.onItems = { query in
+            query.types == [.series] ? ["a", "b"].map { item($0, type: .series, unplayed: 1, lastPlayed: "2026-10-01T00:00:00Z") } : []
+        }
+        service.nextUpBySeries = ["a": [item("a-e", type: .episode)]]
+        service.errors = ["nextUp"]
+        let model = makeModel(day: now)
+        await model.load()
+        let row = model.rows.first { $0.id == "almostDone" }
+        XCTAssertEqual(row?.items.map(\.id), [])
+        XCTAssertEqual(row?.error, "The server could not be reached. nextUp failed")
+    }
+
     func testGenreRowSwitchesInPlace() async {
         service.genreList = [NameGuidPair(id: "g1", name: "Thriller"), NameGuidPair(id: "g2", name: "Animation")]
         service.onItems = { query in

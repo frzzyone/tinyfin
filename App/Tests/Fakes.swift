@@ -214,11 +214,28 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
     var errors: Set<String> = []
     /// What a call named in `errors` throws.
     var failure: (String) -> Error = { JellyfinError.network("\($0) failed") }
+    /// How long a call takes, by name: "nextUp" (no series), "nextUp:<seriesId>", "seasons",
+    /// "episodes:<seasonId>". Zero (the default) answers at once and is not counted below.
+    var delay: (String) -> Duration = { _ in .zero }
+    /// The most slow calls that were waiting at the same moment.
+    private(set) var peakWaiting = 0
+    private var waiting = 0
+
+    func resetPeak() { lock.withLock { peakWaiting = 0 } }
+
+    private func wait(_ name: String) async {
+        let time = delay(name)
+        guard time > .zero else { return }
+        lock.withLock { waiting += 1; peakWaiting = max(peakWaiting, waiting) }
+        try? await Task.sleep(for: time)
+        lock.withLock { waiting -= 1 }
+    }
     private(set) var queries: [ItemQuery] = []
 
     func libraries() async throws -> [BaseItem] { libraryList }
     func resumeItems() async throws -> [BaseItem] { try check("resume"); return resume }
     func nextUp(limit: Int, seriesId: String?) async throws -> [BaseItem] {
+        await wait(seriesId.map { "nextUp:\($0)" } ?? "nextUp")
         try check("nextUp")
         if let seriesId { return nextUpBySeries[seriesId] ?? [] }
         return Array(nextUpItems.prefix(limit))
@@ -233,8 +250,8 @@ final class FakeLibraryService: LibraryService, @unchecked Sendable {
     }
     func similar(to itemId: String, limit: Int) async throws -> [BaseItem] { similarItems }
     func genres(libraryId: String?) async throws -> [NameGuidPair] { genreList }
-    func seasons(seriesId: String) async throws -> [BaseItem] { try check("seasons"); return seasonList }
-    func episodes(seriesId: String, seasonId: String) async throws -> [BaseItem] { episodesBySeason[seasonId] ?? [] }
+    func seasons(seriesId: String) async throws -> [BaseItem] { await wait("seasons"); try check("seasons"); return seasonList }
+    func episodes(seriesId: String, seasonId: String) async throws -> [BaseItem] { await wait("episodes:\(seasonId)"); return episodesBySeason[seasonId] ?? [] }
     func item(id: String) async throws -> BaseItem { BaseItem(id: id) }
     func markPlayed(_ itemId: String, played: Bool) async throws -> UserItemData { UserItemData(played: played) }
     func primaryImageURL(for item: BaseItem, maxHeight: Int) -> URL? { nil }

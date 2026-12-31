@@ -68,6 +68,40 @@ final class SeriesModelTests: XCTestCase {
         XCTAssertTrue(model.watched, "Specials don't count")
     }
 
+    func testRefreshAsksForEverythingAtOnce() async {
+        var second = item("e2", type: .episode)
+        second.seasonId = "s1"
+        service.nextUpBySeries["show"] = [second]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        var third = item("e3", type: .episode)
+        third.seasonId = "s2"
+        service.nextUpBySeries["show"] = [third]
+        service.episodesBySeason["s1"] = [item("e1", type: .episode), item("e2", type: .episode), item("e2b", type: .episode)]
+        service.delay = { _ in .milliseconds(150) }
+        service.resetPeak()
+        await model.refresh()
+        XCTAssertEqual(service.peakWaiting, 3, "the season's episodes, the seasons and the next episode: one wait, not three")
+        XCTAssertEqual(model.episodes.map(\.id), ["e1", "e2", "e2b"])
+        XCTAssertEqual(model.nextUp?.id, "e3")
+    }
+
+    func testRefreshWithNothingNextFallsBackToTheFreshEpisodes() async {
+        var first = item("e1", type: .episode)
+        first.seasonId = "s1"
+        service.nextUpBySeries["show"] = [first]
+        let model = SeriesModel(series: item("show", type: .series), service: service)
+        await model.load()
+        // Everything is watched now except a new episode the season gained; the server has nothing next.
+        var watched = item("e1", type: .episode)
+        watched.userData = UserItemData(played: true)
+        service.episodesBySeason["s1"] = [watched, item("e9", type: .episode)]
+        service.nextUpBySeries["show"] = []
+        service.delay = { $0.hasPrefix("episodes:") ? .milliseconds(200) : .milliseconds(20) }
+        await model.refresh()
+        XCTAssertEqual(model.nextUp?.id, "e9", "the first unplayed of the episodes just fetched, though they arrived last")
+    }
+
     func testSpecialsComeLast() async {
         var specials = item("s0", type: .season)
         specials.indexNumber = 0

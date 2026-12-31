@@ -241,11 +241,16 @@ final class HomeModel {
         case DiscoveryKind.almostDone.rawValue:
             let recent = ItemQuery(parentId: parentId, types: [.series], sort: .datePlayed, descending: true, limit: 50)
             let series = try await service.items(recent).items.filter(HomeRules.isAlmostDone).prefix(8)
-            var episodes: [BaseItem] = []
-            for show in series {
-                if let next = try await service.nextUp(limit: 1, seriesId: show.id).first { episodes.append(next) }
+            // All the series are asked at once: one wait instead of up to eight, and the answers stay in the series' order.
+            let answers = try await withThrowingTaskGroup(of: (Int, BaseItem?).self) { group in
+                for (index, show) in series.enumerated() {
+                    group.addTask { [service] in (index, try await service.nextUp(limit: 1, seriesId: show.id).first) }
+                }
+                var ordered: [BaseItem?] = Array(repeating: nil, count: series.count)
+                for try await (index, next) in group { ordered[index] = next }
+                return ordered.compactMap { $0 }
             }
-            return (episodes, nil)
+            return (answers, nil)
         case DiscoveryKind.shelf.rawValue:
             let query = ItemQuery(parentId: parentId, types: library == nil ? [.movie, .series] : titles,
                                   filters: [.unplayed], sort: .dateCreated, limit: 24)
